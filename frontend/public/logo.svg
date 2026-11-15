@@ -1,0 +1,30 @@
+<svg width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="ringGradient" x1="74" y1="334" x2="504" y2="235" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0B5CDA"/>
+      <stop offset="0.3" stop-color="#0E7AE8"/>
+      <stop offset="0.65" stop-color="#1D9EF9"/>
+      <stop offset="1" stop-color="#0A2B83"/>
+    </linearGradient>
+    <linearGradient id="aGradient" x1="96" y1="120" x2="412" y2="392" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0B1E52"/>
+      <stop offset="0.28" stop-color="#0C3C88"/>
+      <stop offset="0.62" stop-color="#0E67DD"/>
+      <stop offset="1" stop-color="#26C9FF"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="12" stdDeviation="12" flood-color="#0B1F4A" flood-opacity="0.30"/>
+    </filter>
+  </defs>
+
+  <path d="M74 334C123 178 252 110 359 125C432 134 488 170 504 235C521 302 489 383 420 432C396 450 347 460 292 455C226 449 170 417 131 380" stroke="url(#ringGradient)" stroke-width="42" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M127 381C172 420 238 447 303 449C340 450 379 444 411 435" stroke="#0B85D5" stroke-opacity="0.58" stroke-width="16" stroke-linecap="round"/>
+
+  <g filter="url(#shadow)">
+    <path d="M96 392L217 120H290L412 392H343L312 318H196L166 392H96Z" fill="url(#aGradient)"/>
+    <path d="M206 318H302L279 392H229L206 318Z" fill="#F5F8FF"/>
+    <path d="M236 174H271L315 316H275L236 174Z" fill="#F5F8FF"/>
+  </g>
+
+  <path d="M252 223L332 260L281 276L302 355L254 339L240 291L178 305L252 223Z" fill="#0A183D"/>
+</svg>

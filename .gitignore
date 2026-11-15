@@ -66,6 +66,9 @@ frontend/dist/
 frontend/build/
 *.tsbuildinfo
 desktop/node_modules/
+desktop/release/
+desktop/dist/
+desktop/win-unpacked/
 
 backend/build/
 backend/dist/
@@ -75,7 +78,16 @@ backend/*.spec
 data/*.json
 !data/.gitkeep
 .playwright-mcp/
+temp/
+tmp/
+cache/
 
 # Agent configs / local caches
 .agents/
 .claude/
+
+# Model files
+*.safetensors
+*.pt
+*.pth
+*.onnx

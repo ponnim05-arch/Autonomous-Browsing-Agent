@@ -39,8 +39,8 @@ export const Navbar: React.FC<NavbarProps> = ({
         <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
           {/* Logo & Branding */}
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 shadow-lg shadow-emerald-500/10">
-              <Zap className="h-5 w-5 animate-pulse" />
+            <div className="flex h-11 w-11 items-center justify-center overflow-hidden rounded-xl border border-blue-400/30 bg-blue-500/10 shadow-lg shadow-blue-500/10">
+              <img src="/logo.svg" alt="Autonomous Browser Agent logo" className="h-10 w-10 object-contain" />
             </div>
             <div>
               <div className="flex items-center gap-2">
