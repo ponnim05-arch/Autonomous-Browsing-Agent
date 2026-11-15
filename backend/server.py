@@ -54,7 +54,14 @@ if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
 from agent_framework.config import AgentConfig, IS_SERVER, default_config
-from agent_framework.models import ActionObject, PageState, SubTask, VerificationResult
+from agent_framework.models import (
+    ActionObject,
+    GoalObject,
+    PageState,
+    RepairInput,
+    SubTask,
+    VerificationResult,
+)
 from agent_framework.modules.browser_executor import (
     BrowserBlockedError,
     BrowserError,
@@ -62,12 +69,25 @@ from agent_framework.modules.browser_executor import (
     BrowserNotStartedError,
     BrowserStartupError,
 )
+from agent_framework.modules.action_selector import ActionSelector
 from agent_framework.modules.evaluator import Evaluator
+from agent_framework.modules.intent_parser import IntentParser
 from agent_framework.modules.logger import ExperimentLogger
 from agent_framework.modules.metrics import MetricsCollector
 from agent_framework.modules.page_observer import PageObserver
 from agent_framework.modules.repair_engine import RepairEngine
 from agent_framework.modules.state_manager import StateManager
+from agent_framework.modules.strategy_selector import StrategySelector
+from agent_framework.system_automation import (
+    AppIntent,
+    FilesystemIntent,
+    SystemAutomationRouter,
+    detect_app_intent,
+    detect_filesystem_intent,
+    get_system_router,
+)
+from agent_framework.system_automation.app_launcher import launch_and_type
+from agent_framework.modules.task_decomposer import TaskDecomposer
 from agent_framework.modules.unified_planner import ExecutionPlan, PlannedStep, UnifiedPlanner
 from agent_framework.modules.verifier import Verifier
 
@@ -296,7 +316,7 @@ class PlanRequest(BaseModel):
 class RunRequest(BaseModel):
     goal: str
     strategy: str = "plan_then_execute"
-    model: str = "meta/llama-3.2-11b-vision-instruct"
+    model: str = "nvidia/nemotron-3.5-super-vl-120b-a12b"
     browser_mode: str = "visible"
     browser_type: str = "chromium"
     keep_browser_open: bool = True
@@ -363,8 +383,8 @@ async def get_config():
             {"id": "failure_recovery", "name": "Failure-Recovery", "badge": "🔴 Self-Healing", "desc": "Aggressive error diagnostic and automatic prompt repairs"},
         ],
         "available_models": [
-            {"id": "meta/llama-3.2-11b-vision-instruct", "name": "Llama 3.2 11B Vision", "provider": "nvidia", "tier": "Fast Vision"},
-            {"id": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning", "name": "Nemotron 3 Nano Omni 30B", "provider": "nvidia", "tier": "Omni Reasoning"},
+            {"id": "nvidia/nemotron-3.5-super-vl-120b-a12b", "name": "Nemotron 3.5 Super VL", "provider": "nvidia", "tier": "Fast Vision"},
+            {"id": "nvidia/nemotron-3-ultra-550b-a55b", "name": "Nemotron 3 Ultra", "provider": "nvidia", "tier": "Heavy Reasoning"},
             {"id": "openai/gpt-oss-120b", "name": "GPT-OSS 120B", "provider": "nvidia", "tier": "Heavy Reasoning"},
             {"id": "gemini-2.5-flash", "name": "Gemini 2.5 Flash", "provider": "gemini", "tier": "Fast Multimodal"},
             {"id": "gpt-4o", "name": "GPT-4o", "provider": "openai", "tier": "Advanced Multimodal"},
@@ -374,6 +394,118 @@ async def get_config():
         "browser_types": ["chromium", "msedge", "chrome", "firefox", "webkit"],
         "api_keys_present": env_keys,
     }
+
+
+# ── Local System (filesystem add-on) Endpoints ────────────────────────────────
+
+class FileSearchRequest(BaseModel):
+    query: str = ""
+    category: Optional[str] = None
+    extensions: Optional[List[str]] = None
+    folder_scope: Optional[str] = None
+    limit: int = 50
+
+
+class FileOperationRequest(BaseModel):
+    path: str
+
+
+class PermissionsUpdateRequest(BaseModel):
+    add_roots: Optional[List[str]] = None
+    remove_roots: Optional[List[str]] = None
+
+
+@app.get("/api/system/status")
+async def system_status():
+    """Local system service status and available tools."""
+    try:
+        router = get_system_router()
+        return {"success": True, **router.get_status()}
+    except Exception as e:
+        logger.error(f"System status error: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/system/drives")
+async def system_drives():
+    """List available drives and which ones have approved roots."""
+    try:
+        return {"success": True, "drives": get_system_router().list_drives()}
+    except Exception as e:
+        logger.error(f"Drive listing error: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/system/permissions")
+async def get_system_permissions():
+    """Current approved-roots permission state."""
+    return {"success": True, "permissions": get_system_router().get_permissions_state()}
+
+
+@app.post("/api/system/permissions")
+async def update_system_permissions(req: PermissionsUpdateRequest):
+    """Add or remove approved roots (protected system dirs are always rejected)."""
+    try:
+        result = get_system_router().update_permissions(req.add_roots, req.remove_roots)
+        return {"success": not result["errors"], **result}
+    except Exception as e:
+        logger.error(f"Permissions update error: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/files/search")
+async def files_search(req: FileSearchRequest):
+    """Search approved local roots by name/category/extension."""
+    try:
+        router = get_system_router()
+        result = await asyncio.to_thread(
+            router.execute_tool,
+            "search_local_files",
+            req.model_dump(exclude_none=True),
+        )
+        if not result.get("success", True) and "error" in result:
+            raise HTTPException(status_code=400, detail=result["error"])
+        return {"success": True, **result}
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"File search error: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/files/open")
+async def files_open(req: FileOperationRequest):
+    """Open an approved file with its default application."""
+    result = await asyncio.to_thread(
+        get_system_router().execute_tool, "open_local_file", {"path": req.path}
+    )
+    return {"success": result.get("success", False), **result}
+
+
+@app.post("/api/files/reveal")
+async def files_reveal(req: FileOperationRequest):
+    """Reveal an approved file in Windows File Explorer."""
+    result = await asyncio.to_thread(
+        get_system_router().execute_tool, "reveal_file_in_explorer", {"path": req.path}
+    )
+    return {"success": result.get("success", False), **result}
+
+
+@app.post("/api/files/metadata")
+async def files_metadata(req: FileOperationRequest):
+    """Return metadata for an approved file or folder."""
+    result = await asyncio.to_thread(
+        get_system_router().execute_tool, "get_file_metadata", {"path": req.path}
+    )
+    return {"success": result.get("success", False), **result}
+
+
+@app.get("/api/system/capabilities")
+async def system_capabilities():
+    """Tool registry exposed to the planner/LLM."""
+    return {"success": True, "tools": get_system_router().tool_registry()}
 
 
 class ApiKeysUpdate(BaseModel):
@@ -495,9 +627,13 @@ async def update_api_keys(body: ApiKeysUpdate):
     """Save updated API keys to the .env file and reload them in-process."""
     from agent_framework.config import ENV_PATH_ROOT, ENV_PATH_BACKEND, _reload_env
 
-    env_path = ENV_PATH_ROOT if ENV_PATH_ROOT.exists() else ENV_PATH_BACKEND
+    app_data_dir = os.getenv("APP_DATA_DIR")
+    if app_data_dir:
+        env_path = Path(app_data_dir) / ".env"
+    else:
+        env_path = ENV_PATH_ROOT if ENV_PATH_ROOT.exists() else ENV_PATH_BACKEND
     if not env_path.exists():
-        env_path = ENV_PATH_ROOT
+        env_path.parent.mkdir(parents=True, exist_ok=True)
         env_path.write_text("# Auto-generated by settings UI\n")
 
     content = env_path.read_text(encoding="utf-8")
@@ -506,14 +642,18 @@ async def update_api_keys(body: ApiKeysUpdate):
         return {"status": "no_changes"}
 
     env_var_map = {
-        "nvidia_api_key": "NVIDIA_API_KEY",
-        "gemini_api_key": "GEMINI_API_KEY",
-        "openai_api_key": "OPENAI_API_KEY",
-        "anthropic_api_key": "ANTHROPIC_API_KEY",
-        "serpapi_key": "SERPAPI_KEY",
-        "google_cse_key": "GOOGLE_CSE_KEY",
-        "google_cse_cx": "GOOGLE_CSE_CX",
-        "bing_search_key": "BING_SEARCH_KEY",
+        "nvidia_api_key": (
+            "NVIDIA_API_KEY",
+            "NVIDIA_FAST_API_KEY",
+            "NVIDIA_REASONING_API_KEY",
+        ),
+        "gemini_api_key": ("GEMINI_API_KEY",),
+        "openai_api_key": ("OPENAI_API_KEY",),
+        "anthropic_api_key": ("ANTHROPIC_API_KEY",),
+        "serpapi_key": ("SERPAPI_KEY",),
+        "google_cse_key": ("GOOGLE_CSE_KEY",),
+        "google_cse_cx": ("GOOGLE_CSE_CX",),
+        "bing_search_key": ("BING_SEARCH_KEY",),
     }
 
     lines = content.splitlines()
@@ -521,21 +661,20 @@ async def update_api_keys(body: ApiKeysUpdate):
         # Skip masked values (user didn't change them)
         if "*" in value:
             continue
-        env_key = env_var_map.get(field_name)
-        if not env_key:
+        env_keys = env_var_map.get(field_name)
+        if not env_keys:
             continue
-        # Update in-process environment
-        os.environ[env_key] = value
-        # Update .env file
-        found = False
-        for i, line in enumerate(lines):
-            stripped = line.lstrip()
-            if stripped.startswith(f"{env_key}=") or stripped.startswith(f"# {env_key}="):
-                lines[i] = f"{env_key}={value}"
-                found = True
-                break
-        if not found:
-            lines.append(f"{env_key}={value}")
+        for env_key in env_keys:
+            os.environ[env_key] = value
+            found = False
+            for i, line in enumerate(lines):
+                stripped = line.lstrip()
+                if stripped.startswith(f"{env_key}=") or stripped.startswith(f"# {env_key}="):
+                    lines[i] = f"{env_key}={value}"
+                    found = True
+                    break
+            if not found:
+                lines.append(f"{env_key}={value}")
 
     env_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     _reload_env()
@@ -1263,6 +1402,648 @@ def _verify_goal_heuristic(goal: str, final_url: str | None, final_title: str | 
 
 MAX_ACTION_RETRIES = 2
 
+AGENTIC_STRATEGIES = {"dynamic", "static", "self_reflective", "failure_recovery"}
+
+
+async def _execute_agentic_run(
+    run_id: str,
+    goal: str,
+    strategy: str,
+    config: AgentConfig,
+    exp_logger: ExperimentLogger,
+    metrics: MetricsCollector,
+    observer: PageObserver,
+    cancel_event: asyncio.Event,
+    status_cb,
+):
+    """Full agentic pipeline for dynamic / static / self_reflective / failure_recovery.
+
+    Pipeline per iteration (per spec):
+        M1 IntentParser → M2 TaskDecomposer → M3 StrategySelector → M4 PromptGenerator
+        → M7 ActionSelector (LLM) → M5 BrowserExecutor → M8 Verifier
+        → M9 RepairEngine (on failure) → escalate/retry
+    """
+    strategy_selector = StrategySelector(config)
+    action_selector = ActionSelector(config)
+    verifier = Verifier(config)
+    repair_engine = RepairEngine(config)
+    intent_parser = IntentParser(config)
+    task_decomposer = TaskDecomposer(config)
+
+    screenshot_rel = None
+    screenshot_base64 = None
+
+    def frame_cb(frame_data: dict[str, Any]):
+        asyncio.create_task(ws_manager.broadcast(run_id, "viewport_frame", frame_data))
+
+    try:
+        # ── M1: Intent parsing ───────────────────────────────────────
+        await ws_manager.broadcast(run_id, "status", {"message": "🧭 Parsing goal (IntentParser)..."})
+        goal_obj = await intent_parser.parse(goal)
+
+        # ── M2: Task decomposition ───────────────────────────────────
+        await ws_manager.broadcast(run_id, "status", {"message": "🧩 Decomposing goal into sub-tasks (TaskDecomposer)..."})
+        subtasks = await task_decomposer.decompose(goal_obj)
+        total_steps = len(subtasks)
+
+        steps_data = [{"action": st.type, "description": st.goal, "checkpoint": st.type == "verify"} for st in subtasks]
+        plan_payload = {"steps": steps_data, "total_steps": total_steps}
+        ws_manager.run_plans[run_id] = plan_payload
+        await ws_manager.broadcast(run_id, "plan_ready", plan_payload)
+
+        async with BrowserExecutor(config, status_callback=status_cb, frame_callback=frame_cb, reuse_session=True) as browser:
+            ws_manager.active_browsers[run_id] = browser
+
+            # Observe the initial page state via a harmless wait action
+            raw_state = await browser.execute(ActionObject(action="wait"), run_id=run_id, step_index=0)
+            prev_page = observer.observe(raw_state, task_keywords=[goal])
+
+            history: list[ActionObject] = []
+            escalation_history: list[str] = []
+            last_verification: VerificationResult | None = None
+            step_counter = 0
+            steps_succeeded = 0
+            failed_steps: list[dict] = []
+            total_tokens = 0
+
+            for st_idx, sub_task in enumerate(subtasks):
+                if cancel_event.is_set():
+                    await ws_manager.broadcast(run_id, "status", {"message": "Run cancelled by user."})
+                    await exp_logger.end_run(
+                        run_id=run_id, status="cancelled",
+                        total_actions=metrics.total_actions,
+                        total_retries=0, total_tokens=total_tokens,
+                        completion_time_sec=metrics.metrics.total_time_sec,
+                    )
+                    return
+
+                retry_count = 0
+                amendment = None
+                sub_done = False
+
+                while retry_count <= config.max_retries_per_subtask and not sub_done:
+                    # ── M3: Strategy selection (escalation aware) ────────
+                    strategy_ctx = strategy_selector.select(
+                        sub_task,
+                        retry_count=retry_count,
+                        last_verification=last_verification,
+                        escalation_history=escalation_history,
+                    )
+                    escalation_history = strategy_ctx.escalation_history
+
+                    repair_notes = amendment.corrective_instruction if amendment else None
+                    strategy_tag = strategy_ctx.strategy_id
+                    await ws_manager.broadcast(run_id, "status", {
+                        "message": f"🧠 [{strategy_tag}] Step {st_idx + 1}/{total_steps}: {sub_task.goal[:90]}"
+                    })
+
+                    step_start_payload = {
+                        "step_index": st_idx,
+                        "total_steps": total_steps,
+                        "action": sub_task.type,
+                        "description": sub_task.goal,
+                        "selector": None,
+                        "value": None,
+                        "strategy": strategy_tag,
+                        "retry": retry_count,
+                    }
+                    ws_manager.run_states[run_id] = step_start_payload
+                    await ws_manager.broadcast(run_id, "step_start", step_start_payload)
+
+                    t0 = time.time()
+                    # ── M4+M7: Prompt generation & action selection (LLM) ─
+                    try:
+                        action, tokens = await action_selector.select(
+                            goal=goal_obj,
+                            sub_task=sub_task,
+                            page_state=prev_page,
+                            strategy=strategy_ctx,
+                            history=history,
+                            repair_notes=repair_notes,
+                        )
+                    except Exception as sel_err:
+                        logger.error(f"[Run {run_id}] Action selection failed: {sel_err}", exc_info=True)
+                        failed_steps.append({"step_index": st_idx, "action": sub_task.type, "error": str(sel_err)})
+                        break
+                    total_tokens += tokens
+
+                    # ── M5: Execute action in browser ────────────────────
+                    try:
+                        raw_state = await browser.execute(
+                            action, run_id=run_id, step_index=step_counter + 1, screenshot=True
+                        )
+                    except BrowserBlockedError:
+                        raise
+
+                    duration_ms = int((time.time() - t0) * 1000)
+                    act_ok = raw_state.get("action_success", True)
+                    act_err = raw_state.get("action_error")
+
+                    # ── M6: Observe new page state ───────────────────────
+                    prev_state_before = prev_page
+                    prev_page = observer.observe(raw_state, task_keywords=[goal], prev_state=prev_page)
+                    screenshot_rel, screenshot_base64 = await _encode_screenshot(prev_page, run_id)
+                    metrics.record_browser_action(action.action, success=act_ok, duration_ms=duration_ms)
+                    metrics.record_screenshot()
+
+                    # ── M8: Verify outcome ───────────────────────────────
+                    try:
+                        verification, vtokens = await verifier.verify(
+                            goal=goal_obj, sub_task=sub_task, action=action,
+                            page_state=prev_page, previous_page_state=prev_state_before,
+                            strategy=strategy_ctx, history=history,
+                        )
+                    except Exception as ver_err:
+                        logger.warning(f"[Run {run_id}] Verifier error: {ver_err}")
+                        verification = VerificationResult(
+                            status="partial" if act_ok else "failure",
+                            reason=f"Verifier error: {ver_err}",
+                            confidence_score=0.3,
+                        )
+                        vtokens = 0
+                    total_tokens += vtokens
+                    last_verification = verification
+
+                    step_success = act_ok and verification.status != "failure"
+                    await ws_manager.broadcast(run_id, "step_completed", {
+                        "step_index": st_idx,
+                        "success": step_success,
+                        "error": act_err or (verification.reason if not step_success else None),
+                        "url": prev_page.url,
+                        "title": prev_page.title,
+                        "screenshot": screenshot_rel,
+                        "screenshot_base64": screenshot_base64,
+                        "duration_ms": duration_ms,
+                        "extracted_items": prev_page.extracted_items,
+                        "strategy": strategy_tag,
+                        "verification": verification.reason,
+                    })
+
+                    try:
+                        await exp_logger.log_step(
+                            run_id=run_id,
+                            step_index=st_idx,
+                            sub_task_type=sub_task.type,
+                            prompt_used=sub_task.goal,
+                            action=action,
+                            page_state=prev_page,
+                            verification=verification,
+                            tokens_used=tokens + vtokens,
+                            duration_ms=duration_ms,
+                        )
+                    except Exception as log_err:
+                        logger.warning(f"Error logging step {st_idx} to experiments db: {log_err}")
+
+                    if step_success:
+                        steps_succeeded += 1
+                        sub_done = True
+                    else:
+                        # ── M9: Repair engine on failure ─────────────────────
+                        failed_steps.append({"step_index": st_idx, "action": action.action, "error": act_err or verification.reason})
+                        try:
+                            amendment, rtokens = await repair_engine.repair(RepairInput(
+                                original_goal=goal,
+                                failed_action=action,
+                                failure_reason=act_err or verification.reason,
+                                current_page_state=prev_page,
+                                attempt_number=retry_count + 1,
+                            ))
+                            total_tokens += rtokens
+                            try:
+                                await exp_logger.log_repair(
+                                    run_id=run_id,
+                                    step_index=st_idx,
+                                    failure_reason=act_err or verification.reason,
+                                    original_prompt=sub_task.goal,
+                                    amendment=amendment,
+                                    repaired_prompt=amendment.corrective_instruction,
+                                )
+                            except Exception:
+                                pass
+                        except Exception as rep_err:
+                            logger.warning(f"[Run {run_id}] Repair engine error: {rep_err}")
+                            amendment = None
+                        if amendment and amendment.amendment_type == "sub_task_skip":
+                            await ws_manager.broadcast(run_id, "status", {
+                                "message": f"⏭️ Step {st_idx + 1} skipped after {retry_count + 1} attempts."
+                            })
+                            sub_done = True
+                        else:
+                            retry_count += 1
+                            if amendment:
+                                await ws_manager.broadcast(run_id, "status", {
+                                    "message": f"🔧 Repair ({amendment.amendment_type}) — retrying step {st_idx + 1}: "
+                                               f"{amendment.corrective_instruction[:80]}"
+                                })
+                            else:
+                                await ws_manager.broadcast(run_id, "status", {
+                                    "message": f"⚠️ Step {st_idx + 1} failed (attempt {retry_count}). Retrying..."
+                                })
+
+                    history.append(action)
+                    step_counter += 1
+
+                await asyncio.sleep(0.15)
+
+            # ── Goal verification ────────────────────────────────────────
+            final_url = prev_page.url if prev_page else None
+            final_title = prev_page.title if prev_page else None
+
+            goal_verified, verification_message = _verify_goal_heuristic(
+                goal, final_url, final_title, steps_succeeded, total_steps, failed_steps
+            )
+
+            metrics.stop()
+            m = getattr(metrics, "metrics", None)
+            final_summary = metrics.summary()
+
+            if goal_verified:
+                run_status = "success"
+                run_message = f"🎉 {verification_message}"
+            elif steps_succeeded > 0:
+                run_status = "success"
+                run_message = f"⚠️ {verification_message}"
+            else:
+                run_status = "failed"
+                run_message = f"❌ {verification_message}"
+                if failed_steps:
+                    last_fail = failed_steps[-1]
+                    run_message += f" Last failure at step {last_fail['step_index'] + 1}: {last_fail['error']}"
+
+            await exp_logger.end_run(
+                run_id=run_id,
+                status=run_status,
+                total_actions=m.total_actions if m else 0,
+                total_retries=m.recovery_attempts if m else 0,
+                total_tokens=total_tokens or (m.total_tokens if m else 0),
+                completion_time_sec=m.total_time_sec if m else 0.0,
+            )
+            await ws_manager.broadcast(run_id, "run_finished", {
+                "status": run_status,
+                "summary": final_summary,
+                "message": run_message,
+                "final_url": final_url,
+                "final_title": final_title,
+                "final_screenshot": screenshot_rel,
+                "final_screenshot_base64": screenshot_base64,
+                "steps_succeeded": steps_succeeded,
+                "steps_failed": len(failed_steps),
+                "total_steps": total_steps,
+                "steps": steps_data,
+            })
+
+    except Exception as e:
+        logger.error(f"Error during agentic run {run_id}: {e}", exc_info=True)
+        try:
+            metrics.stop()
+            m = getattr(metrics, "metrics", None)
+            await exp_logger.end_run(
+                run_id=run_id,
+                status="failed",
+                total_actions=m.total_actions if m else 0,
+                total_retries=m.recovery_attempts if m else 0,
+                total_tokens=m.total_tokens if m else 0,
+                completion_time_sec=m.total_time_sec if m else 0.0,
+            )
+        except Exception:
+            pass
+        await ws_manager.broadcast(
+            run_id,
+            "run_finished",
+            {"status": "failed", "error": str(e), "message": f"Execution halted: {e}"},
+        )
+
+
+# ── Desktop App Run Path (local system add-on) ────────────────────────────────
+
+def _app_plan_steps(intent: AppIntent) -> list[dict]:
+    """Build the unified plan payload for a desktop-app task."""
+    steps = [{"action": "launch_app", "target": intent.app, "value": "",
+              "checkpoint": not intent.text,
+              "description": f"Launch {intent.app} on this computer (no browser)"}]
+    if intent.text:
+        steps.append({"action": "type_into_app", "target": intent.app,
+                      "value": intent.text, "checkpoint": True,
+                      "description": f"Type '{intent.text}' into {intent.app}"})
+    return steps
+
+
+async def _execute_app_run(
+    run_id: str,
+    goal: str,
+    intent: AppIntent,
+    config: AgentConfig,
+    exp_logger: ExperimentLogger,
+    metrics: MetricsCollector,
+    cancel_event: asyncio.Event,
+):
+    """Serve a desktop-app task entirely with the local launcher (no browser)."""
+    router = get_system_router()
+    steps_data = _app_plan_steps(intent)
+    total_steps = len(steps_data)
+
+    ws_manager.run_plans[run_id] = {"steps": steps_data, "total_steps": total_steps}
+    await ws_manager.broadcast(run_id, "plan_ready", {"steps": steps_data, "total_steps": total_steps})
+    await ws_manager.broadcast(run_id, "status", {
+        "message": f"🖥️ Launching {intent.app} on this system (browser not needed)..."})
+
+    t0 = time.time()
+    tool = "launch_and_type" if intent.text else "launch_app"
+    args: Dict[str, Any] = {"alias": intent.app}
+    if intent.text:
+        args["text"] = intent.text
+
+    success = False
+    error: str | None = None
+
+    if cancel_event.is_set():
+        await ws_manager.broadcast(run_id, "status", {"message": "Run cancelled by user."})
+        return
+
+    for step in steps_data:
+        await ws_manager.broadcast(run_id, "step_start", {
+            "step_index": steps_data.index(step), "total_steps": total_steps,
+            "action": step["action"], "description": step["description"],
+            "selector": None, "value": step["value"],
+        })
+
+    # launch_and_type covers both plan steps in a single OS call (never launch twice).
+    op = await asyncio.to_thread(router.execute_tool, tool, args)
+    success = op.get("success", False)
+    error = op.get("error")
+    for idx in range(total_steps):
+        await ws_manager.broadcast(run_id, "step_completed", {
+            "step_index": idx, "total_steps": total_steps, "success": success,
+            "error": error, "url": None, "title": intent.app,
+            "screenshot": None, "screenshot_base64": None,
+            "duration_ms": int((time.time() - t0) * 1000),
+            "extracted_items": [], "strategy": "desktop_app",
+        })
+        if not success:
+            break
+
+    status = "success" if success else "failed"
+    if success:
+        message = f"🎉 Launched {intent.app}" + (f" and typed '{intent.text}'" if intent.text else "")
+    else:
+        message = f"❌ Could not complete {intent.app} task: {error}"
+
+    try:
+        await exp_logger.end_run(run_id=run_id, status=status,
+                                 total_actions=total_steps, total_retries=0, total_tokens=0,
+                                 completion_time_sec=time.time() - t0)
+    except Exception as e:
+        logger.warning(f"[Run {run_id}] Could not end run row: {e}")
+
+    await ws_manager.broadcast(run_id, "run_finished", {
+        "status": status,
+        "summary": {"total_actions": total_steps, "engine": "desktop_app"},
+        "message": message,
+        "final_url": None,
+        "final_title": intent.app,
+        "final_screenshot": None,
+        "final_screenshot_base64": None,
+        "steps_succeeded": total_steps if status == "success" else max(0, total_steps - 1),
+        "steps_failed": 0 if status == "success" else 1,
+        "total_steps": total_steps,
+        "steps": steps_data,
+    })
+
+
+# ── Filesystem Run Path (local system add-on) ─────────────────────────────────
+
+def _filesystem_plan_steps(intent: FilesystemIntent) -> list[dict]:
+    """Build the unified plan payload for a filesystem task."""
+    desc = f"Search approved local folders"
+    if intent.category:
+        desc += f" for {intent.category} files"
+    if intent.query:
+        desc += f" matching '{intent.query}'"
+    steps = [{"action": "search_local_files", "target": "", "value": intent.query,
+              "checkpoint": False, "description": desc}]
+    if intent.action == "open_folder":
+        steps = [{"action": "open_local_folder", "target": "", "value": intent.folder_scope or "",
+                  "checkpoint": True,
+                  "description": f"Open folder in Explorer"}]
+    elif intent.action in ("open", "reveal"):
+        verb = "Open" if intent.action == "open" else "Show in Explorer"
+        steps.append({"action": f"{intent.action}_local_file", "target": "", "value": "",
+                      "checkpoint": True, "description": f"{verb} the matching file"})
+    else:
+        steps[-1]["checkpoint"] = True
+    return steps
+
+
+async def _execute_filesystem_run(
+    run_id: str,
+    goal: str,
+    intent: FilesystemIntent,
+    config: AgentConfig,
+    exp_logger: ExperimentLogger,
+    metrics: MetricsCollector,
+    cancel_event: asyncio.Event,
+):
+    """Serve a filesystem task entirely with the local system engine (no browser)."""
+    router = get_system_router()
+    steps_data = _filesystem_plan_steps(intent)
+    total_steps = len(steps_data)
+
+    ws_manager.run_plans[run_id] = {"steps": steps_data, "total_steps": total_steps}
+    await ws_manager.broadcast(run_id, "plan_ready", {"steps": steps_data, "total_steps": total_steps})
+    await ws_manager.broadcast(run_id, "status", {"message": "🔍 Searching local files..."})
+
+    search_args: Dict[str, Any] = {
+        "query": intent.query,
+        "limit": intent.limit,
+    }
+    if intent.category:
+        search_args["category"] = intent.category
+    if intent.folder_scope:
+        search_args["folder_scope"] = intent.folder_scope
+
+    t0 = time.time()
+
+    # Direct folder-open task ("open my downloads") — no search needed.
+    if intent.action == "open_folder":
+        await ws_manager.broadcast(run_id, "step_start", {
+            "step_index": 0, "total_steps": 1, "action": "open_local_folder",
+            "description": f"Open {intent.folder_scope} in Explorer",
+            "selector": None, "value": intent.folder_scope,
+        })
+        op = await asyncio.to_thread(
+            router.execute_tool, "open_local_folder", {"path": intent.folder_scope}
+        )
+        success = op.get("success", False)
+        await ws_manager.broadcast(run_id, "step_completed", {
+            "step_index": 0, "total_steps": 1, "success": success,
+            "error": op.get("error"), "url": None, "title": intent.folder_scope,
+            "screenshot": None, "screenshot_base64": None,
+            "duration_ms": int((time.time() - t0) * 1000),
+            "extracted_items": [], "strategy": "filesystem",
+        })
+        try:
+            await exp_logger.end_run(run_id=run_id, status="success" if success else "failed",
+                                     total_actions=1, total_retries=0, total_tokens=0,
+                                     completion_time_sec=time.time() - t0)
+        except Exception:
+            pass
+        await ws_manager.broadcast(run_id, "run_finished", {
+            "status": "success" if success else "failed",
+            "summary": {"total_actions": 1, "engine": "filesystem"},
+            "message": f"🎉 Opened folder {intent.folder_scope}" if success
+                       else f"❌ Could not open folder: {op.get('error')}",
+            "final_url": None, "final_title": intent.folder_scope,
+            "final_screenshot": None, "final_screenshot_base64": None,
+            "steps_succeeded": 1 if success else 0, "steps_failed": 0 if success else 1,
+            "total_steps": 1, "steps": steps_data,
+        })
+        return
+
+    try:
+        search_result = await asyncio.to_thread(router.execute_tool, "search_local_files", search_args)
+    except Exception as e:
+        logger.error(f"[Run {run_id}] Filesystem search failed: {e}", exc_info=True)
+        await ws_manager.broadcast(run_id, "run_finished", {
+            "status": "failed", "error": str(e), "message": f"❌ Local file search failed: {e}",
+        })
+        try:
+            await exp_logger.end_run(run_id=run_id, status="failed", total_actions=1,
+                                     total_retries=0, total_tokens=0,
+                                     completion_time_sec=time.time() - t0)
+        except Exception:
+            pass
+        return
+
+    if cancel_event.is_set():
+        await ws_manager.broadcast(run_id, "status", {"message": "Run cancelled by user."})
+        return
+
+    results: List[Dict[str, Any]] = search_result.get("results", [])
+    scanned = search_result.get("scanned_files", 0)
+    matched = search_result.get("total_matched", len(results))
+
+    await ws_manager.broadcast(run_id, "step_completed", {
+        "step_index": 0,
+        "total_steps": total_steps,
+        "success": True,
+        "error": None,
+        "url": None,
+        "title": "Local file search",
+        "screenshot": None,
+        "screenshot_base64": None,
+        "duration_ms": search_result.get("duration_ms", 0),
+        "extracted_items": [
+            {"name": r.get("name"), "path": r.get("path"), "category": r.get("category")}
+            for r in results
+        ],
+        "strategy": "filesystem",
+    })
+    await ws_manager.broadcast(run_id, "file_results", {
+        "query": intent.query,
+        "category": intent.category,
+        "total_matched": matched,
+        "scanned_files": scanned,
+        "results": results,
+    })
+
+    status = "success"
+    message: str
+    follow_up_payload: Dict[str, Any] = {}
+
+    if not results:
+        status = "success"
+        scope = intent.folder_scope or ", ".join(str(r) for r in router.permissions.roots)
+        message = (
+            f"❌ No matching files found in approved folders ({scope}). "
+            "Add more approved roots in permissions if the file lives elsewhere."
+        )
+    elif intent.action in ("open", "reveal") and len(results) >= 1:
+        tool = "open_local_file" if intent.action == "open" else "reveal_file_in_explorer"
+        chosen = results[0]
+        verb = "Opened" if intent.action == "open" else "Revealed in Explorer"
+        if len(results) > 1:
+            top_score = results[0].get("match_score", 0)
+            second_score = results[1].get("match_score", 0)
+            ambiguous = len(results) > 1 and abs(top_score - second_score) < 0.15
+            if ambiguous:
+                message = (
+                    f"⚠️ Found {matched} matching files — top candidates: "
+                    + "; ".join(r.get("name", "") for r in results[:5])
+                    + ". Tell me which one to open."
+                )
+            else:
+                op = await asyncio.to_thread(router.execute_tool, tool, {"path": chosen["path"]})
+                follow_up_payload = {"step_index": 1, "total_steps": total_steps,
+                                     "success": op.get("success", False),
+                                     "error": op.get("error"),
+                                     "url": None, "title": chosen.get("name"),
+                                     "screenshot": None, "screenshot_base64": None,
+                                     "duration_ms": 0, "extracted_items": [],
+                                     "strategy": "filesystem"}
+                await ws_manager.broadcast(run_id, "step_start", {
+                    "step_index": 1, "total_steps": total_steps,
+                    "action": tool, "description": f"{verb} {chosen.get('name')}",
+                    "selector": None, "value": chosen.get("path"),
+                })
+                await ws_manager.broadcast(run_id, "step_completed", follow_up_payload)
+                if op.get("success"):
+                    message = f"🎉 {verb} {chosen.get('name')} ({chosen.get('path')})"
+                else:
+                    status = "failed"
+                    message = f"❌ Could not {intent.action} file: {op.get('error')}"
+        else:
+            op = await asyncio.to_thread(router.execute_tool, tool, {"path": chosen["path"]})
+            await ws_manager.broadcast(run_id, "step_start", {
+                "step_index": 1, "total_steps": total_steps,
+                "action": tool, "description": f"{verb} {chosen.get('name')}",
+                "selector": None, "value": chosen.get("path"),
+            })
+            await ws_manager.broadcast(run_id, "step_completed", {
+                "step_index": 1, "total_steps": total_steps,
+                "success": op.get("success", False), "error": op.get("error"),
+                "url": None, "title": chosen.get("name"),
+                "screenshot": None, "screenshot_base64": None,
+                "duration_ms": 0, "extracted_items": [],
+                "strategy": "filesystem",
+            })
+            if op.get("success"):
+                message = f"🎉 {verb} {chosen.get('name')} ({chosen.get('path')})"
+            else:
+                status = "failed"
+                message = f"❌ Could not {intent.action} file: {op.get('error')}"
+    else:
+        listing = "; ".join(r.get("name", "") for r in results[:5])
+        message = (
+            f"🎉 Found {matched} matching file(s) — top results: {listing}. "
+            "Ask me to open any of them, or use Show in Explorer."
+        )
+
+    try:
+        await exp_logger.end_run(
+            run_id=run_id,
+            status=status,
+            total_actions=total_steps,
+            total_retries=0,
+            total_tokens=0,
+            completion_time_sec=time.time() - t0,
+        )
+    except Exception as e:
+        logger.warning(f"[Run {run_id}] Could not end run row: {e}")
+
+    await ws_manager.broadcast(run_id, "run_finished", {
+        "status": status,
+        "summary": {"total_actions": total_steps, "engine": "filesystem"},
+        "message": message,
+        "final_url": None,
+        "final_title": "Local filesystem",
+        "final_screenshot": None,
+        "final_screenshot_base64": None,
+        "steps_succeeded": total_steps if status == "success" else max(0, total_steps - 1),
+        "steps_failed": 0 if status == "success" else 1,
+        "total_steps": total_steps,
+        "steps": steps_data,
+    })
+
 
 async def execute_agent_run(
     run_id: str,
@@ -1287,6 +2068,36 @@ async def execute_agent_run(
     verifier = Verifier(config)
     state_mgr = StateManager()
 
+    # Local filesystem tasks (e.g. "find all movies on my laptop") are served
+    # by the system_automation engine — no browser is started for them.
+    fs_intent = detect_filesystem_intent(goal)
+    if fs_intent.matched:
+        await _execute_filesystem_run(
+            run_id=run_id,
+            goal=goal,
+            intent=fs_intent,
+            config=config,
+            exp_logger=exp_logger,
+            metrics=metrics,
+            cancel_event=cancel_event,
+        )
+        return
+
+    # Desktop-app tasks (e.g. "open notepad and type hello") belong to the OS
+    # launcher engine — the browser must NOT be started for them.
+    app_intent = detect_app_intent(goal)
+    if app_intent.matched:
+        await _execute_app_run(
+            run_id=run_id,
+            goal=goal,
+            intent=app_intent,
+            config=config,
+            exp_logger=exp_logger,
+            metrics=metrics,
+            cancel_event=cancel_event,
+        )
+        return
+
     await ws_manager.broadcast(run_id, "status", {"message": f"Initializing browser ({config.browser_mode} mode)..."})
 
     def status_cb(event: str, message: str, url: Optional[str] = None):
@@ -1298,6 +2109,21 @@ async def execute_agent_run(
     screenshot_base64 = None
 
     try:
+        # Non-plan strategies run the full agentic pipeline (M1→M9)
+        if strategy in AGENTIC_STRATEGIES:
+            await _execute_agentic_run(
+                run_id=run_id,
+                goal=goal,
+                strategy=strategy,
+                config=config,
+                exp_logger=exp_logger,
+                metrics=metrics,
+                observer=observer,
+                cancel_event=cancel_event,
+                status_cb=status_cb,
+            )
+            return
+
         # If plan was not provided upfront, generate one
         if not plan_dict and strategy == "plan_then_execute":
             await ws_manager.broadcast(run_id, "status", {"message": "Generating action plan with UnifiedPlanner..."})
@@ -1348,7 +2174,7 @@ async def execute_agent_run(
                         total_actions=metrics.total_actions,
                         total_retries=0,
                         total_tokens=0,
-                        completion_time_sec=metrics.elapsed_seconds,
+                        completion_time_sec=metrics.metrics.total_time_sec,
                     )
                     return
 

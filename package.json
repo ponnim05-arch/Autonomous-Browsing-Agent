@@ -2,7 +2,7 @@
   "name": "autonomous-browser-agent-deploy",
   "private": true,
   "version": "1.0.0",
-  "description": "Deploy root for Vercel: React frontend only. The Python browser agent runs separately (see render.yaml).",
+  "description": "Deploy root for Vercel: React frontend only. The Python browser agent runs separately (see render.yaml). The Windows desktop app and its updater live in desktop/ (see docs/UPDATING.md).",
   "scripts": {
     "dev": "cd frontend && npm run dev",
     "build": "cd frontend && npm install && npm run build",

@@ -14,10 +14,13 @@ import {
   Cpu,
   Loader2,
   Sparkles,
+  ArrowRight,
+  RotateCcw,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { useUpdater, isDesktopApp, RELEASES_URL, UpdateStatus, getDismissedUpdateVersion, dismissUpdateVersion, clearDismissedUpdateVersion } from "@/lib/desktop";
 
 interface Provider {
   id: string;
@@ -193,6 +196,9 @@ export const SettingsView: React.FC = () => {
         </div>
       )}
 
+      {/* App Updates */}
+      {isDesktopApp && <AppUpdatesCard />}
+
       {/* Info Banner */}
       <div className="rounded-xl border border-amber-500/20 bg-amber-500/5 px-5 py-4">
         <div className="flex items-start gap-3">
@@ -200,7 +206,7 @@ export const SettingsView: React.FC = () => {
           <div className="space-y-1">
             <p className="text-sm font-medium text-amber-200">Security Note</p>
             <p className="text-xs text-zinc-400 leading-relaxed">
-              API keys are stored locally in your <code className="text-zinc-300 bg-zinc-800 px-1.5 py-0.5 rounded">.env</code> file and are never transmitted to external servers.
+              API keys are stored locally in your <code className="text-zinc-300 bg-zinc-800 px-1.5 py-0.5 rounded">.env</code> file and sent only to their configured providers when making API requests. The NVIDIA key applies to both fast and reasoning models.
               Keys are masked for display — only the first 8 and last 4 characters are shown.
               You need <strong className="text-zinc-300">at least one LLM provider key</strong> for the agent to work.
             </p>
@@ -387,6 +393,292 @@ const ApiKeyCard: React.FC<ApiKeyCardProps> = ({
             {provider.link_label}
           </a>
         </div>
+      </CardContent>
+    </Card>
+  );
+};
+
+/* ────────────────────── Application Updates Card ────────────────────── */
+
+const formatBytes = (value: number): string => {
+  if (!Number.isFinite(value) || value <= 0) return "0 MB";
+  const mb = value / (1024 * 1024);
+  if (mb < 1) return `${Math.max(1, Math.round(value / 1024))} KB`;
+  return `${mb.toFixed(1)} MB`;
+};
+
+const formatCheckedAt = (iso: string | null): string => {
+  if (!iso) return "";
+  try {
+    return new Date(iso).toLocaleString();
+  } catch {
+    return "";
+  }
+};
+
+const AppUpdatesCard: React.FC = () => {
+  const { status, checkForUpdates, downloadUpdate, installUpdate } = useUpdater();
+  const [dismissedVersion, setDismissedVersion] = useState<string | null>(() =>
+    getDismissedUpdateVersion(),
+  );
+
+  if (!status) {
+    return (
+      <div className="rounded-xl border border-white/5 bg-zinc-900/60 px-5 py-4 flex items-center gap-3">
+        <Loader2 className="h-4 w-4 text-emerald-400 animate-spin" />
+        <p className="text-sm text-zinc-400">Loading update status…</p>
+      </div>
+    );
+  }
+
+  const state = status.state;
+  const checking = state === "checking";
+  const downloading = state === "downloading";
+  const installing = state === "installing";
+  const busy = checking || downloading || installing;
+  const isDismissed =
+    state === "available" && status.availableVersion !== null && dismissedVersion === status.availableVersion;
+
+  const statusLabels: Record<string, string> = {
+    idle: "Scheduled",
+    checking: "Checking for updates",
+    "not-available": "Up to date",
+    available: "Update Available",
+    downloading: "Downloading",
+    downloaded: "Ready to Install",
+    installing: "Installing",
+    error: "Error",
+    disabled: "Disabled",
+  };
+
+  const dismiss = () => {
+    if (!status.availableVersion) return;
+    dismissUpdateVersion(status.availableVersion);
+    setDismissedVersion(status.availableVersion);
+  };
+
+  const readDismissed = () => {
+    clearDismissedUpdateVersion();
+    setDismissedVersion(null);
+  };
+
+  return (
+    <Card className="border-white/5 bg-zinc-900/60">
+      <CardHeader className="pb-3">
+        <div className="flex items-start justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div className="h-10 w-10 rounded-xl bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-center">
+              <RefreshCw className={`h-5 w-5 text-cyan-400 ${checking ? "animate-spin" : ""}`} />
+            </div>
+            <div>
+              <CardTitle className="text-sm font-semibold text-white">Application Updates</CardTitle>
+              <CardDescription className="text-[11px] text-zinc-500 mt-0.5">
+                Automatic updates are delivered through GitHub Releases
+              </CardDescription>
+            </div>
+          </div>
+          {status.currentVersion && (
+            <Badge variant="outline" className="text-[10px] font-mono">
+              v{status.currentVersion}
+            </Badge>
+          )}
+        </div>
+      </CardHeader>
+
+      <CardContent className="space-y-3">
+        <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-[11px] rounded-xl border border-white/5 bg-zinc-950/60 px-4 py-3">
+          <div className="flex justify-between gap-2">
+            <span className="text-zinc-500">Installed Version:</span>
+            <span className="font-mono text-zinc-300">{status.currentVersion ? `v${status.currentVersion}` : "—"}</span>
+          </div>
+          <div className="flex justify-between gap-2">
+            <span className="text-zinc-500">Latest Version:</span>
+            <span className="font-mono text-zinc-300">{status.availableVersion ? `v${status.availableVersion}` : "—"}</span>
+          </div>
+          <div className="flex justify-between gap-2">
+            <span className="text-zinc-500">Update Status:</span>
+            <span className={state === "error" ? "text-red-300" : "text-zinc-300"}>{statusLabels[state] ?? state}</span>
+          </div>
+          <div className="flex justify-between gap-2">
+            <span className="text-zinc-500">Last Check:</span>
+            <span className="text-zinc-300">{status.checkedAt ? formatCheckedAt(status.checkedAt) : "—"}</span>
+          </div>
+        </div>
+
+        {state === "disabled" && (
+          <p className="text-xs text-zinc-500">Updates are disabled in development builds.</p>
+        )}
+
+        {state === "idle" && (
+          <div className="flex items-center justify-between gap-4">
+            <p className="text-xs text-zinc-400">
+              Updates are checked automatically after startup and every 30 minutes.
+            </p>
+            <Button size="sm" variant="outline" onClick={checkForUpdates} className="gap-1.5">
+              <RefreshCw className="h-3.5 w-3.5" />
+              Check for updates
+            </Button>
+          </div>
+        )}
+
+        {checking && (
+          <div className="flex items-center gap-2.5">
+            <Loader2 className="h-4 w-4 text-cyan-400 animate-spin" />
+            <p className="text-sm text-zinc-300">Checking for updates…</p>
+          </div>
+        )}
+
+        {state === "not-available" && (
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between gap-4">
+              <div className="flex items-center gap-2.5">
+                <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+                <p className="text-sm text-zinc-300">You are using the latest version.</p>
+              </div>
+              <Button size="sm" variant="outline" onClick={checkForUpdates} disabled={busy} className="gap-1.5">
+                <RefreshCw className="h-3.5 w-3.5" />
+                Check for updates
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {state === "available" &&
+          (isDismissed ? (
+            <div className="flex items-center justify-between gap-4">
+              <p className="text-xs text-zinc-400">
+                Version <span className="font-mono text-amber-300">v{status.availableVersion}</span> is available.
+              </p>
+              <div className="flex items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={readDismissed}
+                  className="gap-1.5"
+                >
+                  View
+                </Button>
+                <Button size="sm" variant="default" onClick={downloadUpdate} className="gap-1.5">
+                  Update Now
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 flex items-start gap-2.5">
+                <Sparkles className="h-4 w-4 text-amber-400 mt-0.5 flex-shrink-0" />
+                <div>
+                  <p className="text-sm font-medium text-amber-200">New version available.</p>
+                  <p className="text-[11px] text-zinc-400 mt-0.5">
+                    <span className="font-mono">v{status.currentVersion}</span>
+                    {" → "}
+                    <span className="font-mono text-amber-300">v{status.availableVersion}</span>
+                  </p>
+                </div>
+              </div>
+              {status.releaseNotes && (
+                <div className="rounded-xl border border-white/5 bg-zinc-950/60 px-4 py-3">
+                  <p className="text-[10px] uppercase font-mono tracking-wider text-zinc-500 mb-1.5">
+                    Release notes
+                  </p>
+                  <div className="max-h-40 overflow-y-auto whitespace-pre-wrap text-xs leading-relaxed text-zinc-400">
+                    {status.releaseNotes}
+                  </div>
+                </div>
+              )}
+              <div className="flex items-center gap-2">
+                <Button size="sm" variant="default" onClick={downloadUpdate} className="gap-1.5">
+                  <ArrowRight className="h-3.5 w-3.5" />
+                  Update Now
+                </Button>
+                <Button size="sm" variant="outline" onClick={dismiss}>
+                  Later
+                </Button>
+                {status.releaseUrl && (
+                  <a
+                    href={status.releaseUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-[11px] text-zinc-500 hover:text-zinc-300 transition-colors"
+                  >
+                    <ExternalLink className="h-3 w-3" />
+                    View release on GitHub
+                  </a>
+                )}
+              </div>
+            </div>
+          ))}
+
+        {downloading && status.progress && (
+          <div className="space-y-2.5">
+            <div className="h-2 w-full rounded-full bg-zinc-800 overflow-hidden">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-emerald-600 to-emerald-400 transition-all duration-300"
+                style={{ width: `${Math.max(3, status.progress.percent)}%` }}
+              />
+            </div>
+            <div className="flex items-center justify-between text-[11px] text-zinc-500">
+              <span>
+                Downloading update… <span className="text-zinc-300 font-mono">{status.progress.percent.toFixed(0)}%</span>
+              </span>
+              <span className="font-mono">
+                {formatBytes(status.progress.transferred)} / {formatBytes(status.progress.total)}
+              </span>
+            </div>
+          </div>
+        )}
+
+        {state === "downloaded" && (
+          <div className="space-y-3">
+            <div className="flex items-center gap-2.5">
+              <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+              <p className="text-sm text-zinc-300">Update downloaded successfully.</p>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button size="sm" variant="default" onClick={installUpdate} className="gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white">
+                <RotateCcw className="h-3.5 w-3.5" />
+                Restart and Install
+              </Button>
+              {status.availableVersion && (
+                <span className="text-[11px] text-zinc-500 font-mono">v{status.availableVersion}</span>
+              )}
+            </div>
+          </div>
+        )}
+
+        {installing && (
+          <div className="flex items-center gap-2.5">
+            <Loader2 className="h-4 w-4 text-emerald-400 animate-spin" />
+            <p className="text-sm text-zinc-300">Installing update. Please wait…</p>
+          </div>
+        )}
+
+        {state === "error" && (
+          <div className="space-y-3">
+            <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 flex items-start gap-2.5">
+              <AlertCircle className="h-4 w-4 text-red-400 mt-0.5 flex-shrink-0" />
+              <div>
+                <p className="text-sm font-medium text-red-300">Update failed</p>
+                <p className="text-xs text-zinc-400 mt-0.5 break-words">{status.error || "An unknown error occurred."}</p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button size="sm" variant="outline" onClick={checkForUpdates} disabled={busy} className="gap-1.5">
+                <RotateCcw className="h-3.5 w-3.5" />
+                Retry
+              </Button>
+              <a
+                href={status.releaseUrl ?? RELEASES_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-xs font-medium text-emerald-400 hover:text-emerald-300 transition-colors"
+              >
+                Download from GitHub
+                <ExternalLink className="h-3 w-3" />
+              </a>
+            </div>
+          </div>
+        )}
       </CardContent>
     </Card>
   );

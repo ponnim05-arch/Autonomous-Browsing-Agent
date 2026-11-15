@@ -8,6 +8,7 @@ This is the A/B control condition for the experiment.
 from __future__ import annotations
 
 from ..models import PromptContext
+from .grounding import VERIFICATION_GROUNDING, grounding_header
 
 
 _ACTION_TEMPLATE = """You are a browser automation agent. Your task is:
@@ -22,9 +23,11 @@ Interactive elements on the page:
 Choose ONE action to perform. Output ONLY valid JSON:
 {{
   "action": "<click|type|navigate|scroll|extract|wait>",
-  "selector": "<element id like e1, or null>",
+  "selector": "<element id from the list above like e1, or null>",
   "value": "<text to type, or URL to navigate to, or null>",
-  "timeout_ms": 5000
+  "timeout_ms": 5000,
+  "evidence": "<role+label of the observed element you selected>",
+  "confidence": <float 0.0-1.0>
 }}
 """
 
@@ -50,7 +53,7 @@ def build_prompt(context: PromptContext) -> str:
     elements_text = _format_elements(context)
     page = context.page_state
 
-    return _ACTION_TEMPLATE.format(
+    return grounding_header() + _ACTION_TEMPLATE.format(
         sub_task_goal=context.sub_task.goal,
         url=page.url if page else "unknown",
         title=page.title if page else "unknown",
@@ -69,7 +72,7 @@ def build_verification_prompt(context: PromptContext) -> str:
         action=action_str,
         url=page.url if page else "unknown",
         title=page.title if page else "unknown",
-    )
+    ) + VERIFICATION_GROUNDING
 
 
 def _format_elements(context: PromptContext) -> str:

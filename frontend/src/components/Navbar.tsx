@@ -3,6 +3,7 @@ import { Zap, Activity, BarChart3, Search, Terminal, Globe, Cpu, Server, CheckCi
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useTheme } from "@/lib/theme";
+import { useUpdater } from "@/lib/desktop";
 
 interface NavbarProps {
   activeTab: string;
@@ -21,6 +22,8 @@ export const Navbar: React.FC<NavbarProps> = ({
 }) => {
   const [showDiag, setShowDiag] = useState(false);
   const { theme, toggleTheme } = useTheme();
+  const { status } = useUpdater();
+  const updateReady = status?.state === "downloaded" || status?.state === "available";
 
   const tabs = [
     { id: "home", label: "Home", icon: Globe },
@@ -63,7 +66,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 <button
                   key={tab.id}
                   onClick={() => setActiveTab(tab.id)}
-                  className={`flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-medium transition-all ${
+                  className={`relative flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-medium transition-all ${
                     isActive
                       ? "bg-zinc-800 text-emerald-400 shadow font-semibold"
                       : "text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/40"
@@ -71,6 +74,12 @@ export const Navbar: React.FC<NavbarProps> = ({
                 >
                   <Icon className={`h-3.5 w-3.5 ${isActive ? "text-emerald-400" : "text-zinc-400"}`} />
                   <span>{tab.label}</span>
+                  {tab.id === "settings" && updateReady && (
+                    <span className="absolute right-1.5 top-1.5 flex h-2 w-2">
+                      <span className="absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75 animate-ping" />
+                      <span className="relative inline-flex h-2 w-2 rounded-full bg-amber-400" />
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -167,11 +176,11 @@ export const Navbar: React.FC<NavbarProps> = ({
               </div>
               <div className="flex justify-between py-1.5 border-b border-white/5">
                 <span className="text-zinc-400">Fast Vision Model</span>
-                <span className="text-zinc-200">{config?.fast_model || "meta/llama-3.2-11b-vision-instruct"}</span>
+                <span className="text-zinc-200">{config?.fast_model || "nvidia/nemotron-3.5-super-vl-120b-a12b"}</span>
               </div>
               <div className="flex justify-between py-1.5 border-b border-white/5">
                 <span className="text-zinc-400">Reasoning Model</span>
-                <span className="text-zinc-200">{config?.reasoning_model || "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"}</span>
+                <span className="text-zinc-200">{config?.reasoning_model || "nvidia/nemotron-3-ultra-550b-a55b"}</span>
               </div>
               <div className="flex justify-between py-1.5 border-b border-white/5">
                 <span className="text-zinc-400">Browser Automation</span>

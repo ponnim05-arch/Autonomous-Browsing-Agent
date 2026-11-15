@@ -65,7 +65,7 @@ class AgentConfig:
         default_factory=lambda: os.getenv("LLM_PROVIDER", "nvidia")
     )
     llm_model: str = field(
-        default_factory=lambda: os.getenv("LLM_MODEL", "meta/llama-3.2-11b-vision-instruct")
+        default_factory=lambda: os.getenv("LLM_MODEL", "nvidia/nemotron-3.5-super-vl-120b-a12b")
     )
     llm_temperature: float = 0.2
     llm_thinking: bool = field(
@@ -79,10 +79,10 @@ class AgentConfig:
 
     # ── Model Routing ──────────────────────────────────────────────
     fast_model: str = field(
-        default_factory=lambda: os.getenv("FAST_MODEL", "meta/llama-3.2-11b-vision-instruct")
+        default_factory=lambda: os.getenv("FAST_MODEL", "nvidia/nemotron-3.5-super-vl-120b-a12b")
     )
     reasoning_model: str = field(
-        default_factory=lambda: os.getenv("REASONING_MODEL", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning")
+        default_factory=lambda: os.getenv("REASONING_MODEL", "nvidia/nemotron-3-ultra-550b-a55b")
     )
 
     fast_model_max_tokens: int = 512

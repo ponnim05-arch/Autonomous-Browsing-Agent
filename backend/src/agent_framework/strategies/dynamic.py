@@ -9,6 +9,14 @@ from __future__ import annotations
 
 from ..models import PromptContext
 from ..utils.dom_pruner import elements_to_compact
+from .grounding import (
+    GROUNDING_RULES,
+    VERIFICATION_GROUNDING,
+    grounding_header,
+)
+
+
+_ELEMENT_GROUNDING = grounding_header()
 
 
 # ── P1: Search Strategy Prompt ────────────────────────────────────────────────
@@ -26,9 +34,11 @@ ELEMENTS:
 Output ONLY valid JSON:
 {{
   "action": "<click|type|navigate>",
-  "selector": "<element id or target>",
+  "selector": "<element id from ELEMENTS like e1, or null>",
   "value": "<query or url or null>",
-  "timeout_ms": 5000
+  "timeout_ms": 5000,
+  "evidence": "<role+label of the observed element you selected>",
+  "confidence": <float 0.0-1.0>
 }}
 """
 
@@ -87,9 +97,11 @@ HISTORY:
 Output ONLY valid JSON:
 {{
   "action": "<click|type|navigate|scroll|extract|wait>",
-  "selector": "<element id or selector or null>",
+  "selector": "<element id from ELEMENTS like e1, or null>",
   "value": "<text/URL/null>",
-  "timeout_ms": 5000
+  "timeout_ms": 5000,
+  "evidence": "<role+label of the observed element you selected>",
+  "confidence": <float 0.0-1.0>
 }}
 """
 
@@ -140,13 +152,13 @@ def build_verification_prompt(context: PromptContext) -> str:
         url=page.url if page else "unknown",
         title=page.title if page else "unknown",
         page_summary=page.summary_text if page else "",
-    )
+    ) + VERIFICATION_GROUNDING
 
 
 # ── Sub-builders ──────────────────────────────────────────────────────────────
 
 def _build_search(context: PromptContext) -> str:
-    return _SEARCH_TEMPLATE.format(
+    return _ELEMENT_GROUNDING + _SEARCH_TEMPLATE.format(
         overall_goal=context.goal.success_criteria,
         sub_task_goal=context.sub_task.goal,
         domain=context.goal.domain,
@@ -178,7 +190,7 @@ def _build_compare(context: PromptContext) -> str:
 
 
 def _build_action(context: PromptContext) -> str:
-    return _ACTION_TEMPLATE.format(
+    return _ELEMENT_GROUNDING + _ACTION_TEMPLATE.format(
         overall_goal=context.goal.success_criteria,
         sub_task_goal=context.sub_task.goal,
         url=_url(context),

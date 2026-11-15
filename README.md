@@ -37,8 +37,8 @@ The system combines:
   - `failure_recovery` (🔴 Self-healing diagnostic repairs)
 - 🧠 **Multi-Tier Model Routing (`model_router.py`)**:
   - `NO_LLM`: Deterministic actions (navigation, scrolling, waiting, high-confidence verification) execute with zero token latency.
-  - `FAST`: Lightweight fast instruction/vision models (e.g., `meta/llama-3.2-11b-vision-instruct`).
-  - `REASONING`: Heavy reasoning models for recovery and complex parsing (e.g., `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning`, `deepseek-ai/deepseek-r1`).
+  - `FAST`: Lightweight fast instruction/vision models (e.g., `nvidia/nemotron-3.5-super-vl-120b-a12b`).
+  - `REASONING`: Heavy reasoning models for recovery and complex parsing (e.g., `nvidia/nemotron-3-ultra-550b-a55b`, `deepseek-ai/deepseek-r1`).
   - Primary provider: **NVIDIA AI Foundations / NIM API** (with separate fast & reasoning keys) plus native fallbacks to **Google Gemini**, **OpenAI**, and **Anthropic**.
 - 🌐 **Resilient Browser Execution Engine (`browser_executor.py`)**:
   - Cascading browser resolution: Requested Browser &rarr; Microsoft Edge &rarr; Google Chrome &rarr; Bundled Chromium.
@@ -116,7 +116,6 @@ The system combines:
 ```
 Auto/
 ├── .env.example                     # Environment template (NVIDIA, Gemini, Search, Browser)
-├── Launch_App.bat                   # 1-Click launcher for Streamlit Dashboard
 ├── start_app.bat                    # 1-Click launcher for FastAPI + React UI (Windows cmd)
 ├── start_app.ps1                    # 1-Click launcher for FastAPI + React UI (PowerShell)
 ├── render.yaml                      # Render.com Blueprint configuration for FastAPI backend
@@ -164,9 +163,7 @@ Auto/
 │   │       ├── search_client.py     # Free DuckDuckGo / SerpAPI / Google CSE / Bing client
 │   │       └── token_counter.py     # Tiktoken & provider token estimator
 │   │
-│   ├── tests/                       # 97 Automated Pytest test suites
-│   └── ui/                          # Legacy/Alternative Streamlit Dashboard
-│       └── app.py                   # Streamlit multi-view interface
+│   └── tests/                       # 97 Automated Pytest test suites
 │
 ├── frontend/                        # Modern React 19 Frontend
 │   ├── src/
@@ -242,8 +239,8 @@ NVIDIA_API_KEY=nvapi-your-key-here
 NVIDIA_BASE_URL=https://integrate.api.nvidia.com/v1
 
 # Dual-Tier Models:
-FAST_MODEL=meta/llama-3.2-11b-vision-instruct
-REASONING_MODEL=nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
+FAST_MODEL=nvidia/nemotron-3.5-super-vl-120b-a12b
+REASONING_MODEL=nvidia/nemotron-3-ultra-550b-a55b
 
 # (Optional) Distinct keys for fast vs reasoning tiers:
 # NVIDIA_FAST_API_KEY=nvapi-...
@@ -289,11 +286,6 @@ CORS_ORIGINS=*
   ```
   *This automatically frees port 8000 if occupied, boots the FastAPI backend on `http://127.0.0.1:8000`, starts the React Vite dev server on `http://localhost:5173`, and opens your default browser.*
 
-- **Streamlit Exploration Dashboard**: Double-click `Launch_App.bat` or run:
-  ```bash
-  .\.venv\Scripts\python -m streamlit run backend/ui/app.py
-  ```
-
 ---
 
 ### Option B: Manual CLI Launch
@@ -323,6 +315,12 @@ To build a standalone Windows `.exe` installer (packaging the React UI, Electron
 ```
 
 The resulting installer will be saved to `desktop\release`. On installation, user data, local SQLite storage, screenshots, and logs are persisted under `%APPDATA%\autonomous-browser-agent-desktop`.
+
+#### Automatic Updates
+
+The desktop app updates itself through GitHub Releases (electron-updater): it checks after startup and every 30 minutes, downloads **only after user approval**, verifies every update against published SHA-512 checksums, and shows an in-app notification plus an **Application Updates** card in *Settings → App Updates* with a *Restart and Install* action. User data in `%APPDATA%` is never touched by updates.
+
+To ship a new version: bump `desktop/package.json → version`, tag `vX.Y.Z`, and push — GitHub Actions builds the installer (backend, frontend, Chromium) and publishes it to GitHub Releases automatically. Full release process, staged rollouts, rollback, channels and security notes: **[UPDATE_GUIDE.md](UPDATE_GUIDE.md)**.
 
 ---
 
@@ -432,4 +430,3 @@ To replicate experimental evaluation comparing the strategies:
 ## 📜 License
 
 Distributed under the **MIT License**. See [LICENSE](LICENSE) for details.
-

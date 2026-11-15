@@ -1,16 +1,26 @@
 {
   "name": "autonomous-browser-agent-desktop",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "private": true,
   "description": "Windows desktop app for the Autonomous Browser Agent",
   "main": "main.cjs",
   "scripts": {
     "start": "electron .",
-    "dist:win": "electron-builder --win nsis"
+    "dist:win": "electron-builder --win nsis",
+    "release:win": "electron-builder --win nsis --publish always"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
   },
   "devDependencies": {
-    "electron": "^41.0.0",
-    "electron-builder": "^26.0.12"
+    "electron": "^45.3.2",
+    "electron-builder": "^26.18.0"
+  },
+  "overrides": {
+    "minimatch@>=7.0.0 <11.0.1": "^11.0.8"
+  },
+  "allowScripts": {
+    "electron-winstaller@5.4.0": true
   },
   "build": {
     "appId": "com.ponnim05.autonomousbrowseragent",
@@ -20,6 +30,8 @@
     },
     "files": [
       "main.cjs",
+      "preload.cjs",
+      "updater/**",
       "package.json"
     ],
     "extraResources": [
@@ -43,7 +55,14 @@
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
-      "createStartMenuShortcut": true
+      "createStartMenuShortcut": true,
+      "deleteAppDataOnUninstall": false
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "ponnim05-arch",
+      "repo": "Autonomous-Browsing-Agent",
+      "releaseType": "release"
     }
   }
 }

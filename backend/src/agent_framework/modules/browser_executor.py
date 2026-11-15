@@ -1298,7 +1298,7 @@ class BrowserExecutor:
                 logger.info(f"[M5] Product is already added to cart on {curr_url} ('{curr_title}'). Step fulfilled.")
                 return
 
-            el = await self._resolve_element(action.selector, timeout)
+            el = await self._resolve_element(action.selector, timeout, action=action)
             if el:
                 await self._update_in_page_hud(f"Selecting: {action.selector or 'element'}...", status_type="clicking")
                 await self._highlight_element(el)
@@ -1356,6 +1356,16 @@ class BrowserExecutor:
                         return
                     except Exception:
                         pass
+                # Grounded fallback for message submit buttons: press Enter in the
+                # (already filled) composer instead of failing the whole step
+                if any(k in sel_lower for k in ("send", "submit", "post")):
+                    try:
+                        logger.info("[M5] Send/submit button unresolved — pressing Enter to submit the message...")
+                        await page.keyboard.press("Enter")
+                        await self._capture_and_emit_immediate_frame("Submitted via Enter")
+                        return
+                    except Exception:
+                        pass
                 raise RuntimeError(
                     f"Target element for click not found matching selector/text '{action.selector}'"
                 )
@@ -1387,7 +1397,7 @@ class BrowserExecutor:
                 return
 
             await self._update_in_page_hud(f"Typing: '{val}'...", status_type="typing")
-            el = await self._resolve_element(action.selector, timeout)
+            el = await self._resolve_element(action.selector, timeout, action=action)
             if el:
                 await self._highlight_element(el)
                 try:
@@ -1470,7 +1480,7 @@ class BrowserExecutor:
             await asyncio.sleep(min(wait_time, 5.0))
 
         elif act == "select":
-            el = await self._resolve_element(action.selector, timeout)
+            el = await self._resolve_element(action.selector, timeout, action=action)
             if el:
                 try:
                     await el.select_option(label=action.value or "", timeout=timeout)
@@ -1628,18 +1638,19 @@ class BrowserExecutor:
 
     # ── Element Resolution (Multi-strategy with caching & semantic mapping) ───
 
-    async def _resolve_element(self, selector: str | None, timeout: int):
+    async def _resolve_element(self, selector: str | None, timeout: int, action: ActionObject | None = None):
         """
         Resolve an element using multiple strategies with caching.
 
         Priority:
         1. Cached CSS selector (from previous successful resolution)
-        2. Semantic intent matches (search buttons, search inputs, product links, cart)
+        2. Semantic intent matches (search buttons, search inputs, chat composers, cart, ...)
         3. Direct CSS locator
         4. aria-label match
         5. Placeholder match
         6. Text content match
         7. Role + name via get_by_role
+        8. LLM-grounded dynamic discovery (fresh DOM evidence → candidate validation)
         """
         if not selector:
             return None
@@ -1706,6 +1717,73 @@ class BrowserExecutor:
                     await el.wait_for(state="visible", timeout=min(timeout, 1500))
                     self._selector_cache[selector] = s
                     return el
+                except Exception:
+                    continue
+
+        # 3.5 Semantic mapping for AI chat / message composers (ChatGPT, Claude, Gemini, etc.)
+        if any(k in sel_lower for k in (
+            "chat_input", "chat_box", "chat", "prompt_input", "prompt", "message_input",
+            "message", "composer", "interaction", "reply", "ask", "text_area", "textarea",
+        )):
+            composer_selectors = [
+                "#prompt-textarea",                                # ChatGPT composer (textarea or contenteditable)
+                "div#prompt-textarea",
+                "textarea[data-id]",
+                "[data-testid='prompt-textarea']",
+                "[role='textbox'][contenteditable='true']",        # Claude / Gemini / rich editors
+                "div[contenteditable='true']",
+                "form textarea",
+                "[role='textbox']",
+                "textarea",
+            ]
+            for s in composer_selectors:
+                try:
+                    loc = page.locator(s)
+                    cnt = await loc.count()
+                    for idx in range(cnt):
+                        cand = loc.nth(idx)
+                        try:
+                            if not await cand.is_visible():
+                                continue
+                            if not await cand.is_editable():
+                                continue
+                            self._selector_cache[selector] = s
+                            return cand
+                        except Exception:
+                            continue
+                except Exception:
+                    continue
+
+        # 3.6 Semantic mapping for Send / Submit message buttons
+        if any(k in sel_lower for k in (
+            "send_button", "send_btn", "send_prompt", "submit_message", "submit_prompt",
+            "send_message", "send", "post_button", "submit_button",
+        )):
+            send_selectors = [
+                "button[data-testid='send-button']",               # ChatGPT
+                "[data-testid='send-button']",
+                "button[aria-label*='Send' i]",
+                "[aria-label*='Send prompt' i]",
+                "[aria-label*='Send' i]",
+                "form button[type='submit']",
+                "button[type='submit']",
+                "button:has-text('Send')",
+            ]
+            for s in send_selectors:
+                try:
+                    loc = page.locator(s)
+                    cnt = await loc.count()
+                    for idx in range(cnt):
+                        cand = loc.nth(idx)
+                        try:
+                            if not await cand.is_visible():
+                                continue
+                            if not await cand.is_enabled():
+                                continue
+                            self._selector_cache[selector] = s
+                            return cand
+                        except Exception:
+                            continue
                 except Exception:
                     continue
 
@@ -2148,8 +2226,146 @@ class BrowserExecutor:
                     except Exception:
                         pass
 
+        logger.warning(f"[M5] Deterministic strategies failed for '{selector}' — attempting LLM-grounded dynamic discovery...")
+        discovered = await self._llm_discover_element(selector, action, timeout)
+        if discovered:
+            return discovered
+
         logger.warning(f"[M5] Element not found after all strategies: {selector}")
         return None
+
+    async def _llm_discover_element(
+        self, selector: str, action: ActionObject | None, timeout: int
+    ):
+        """
+        Dynamic Web Element Discovery & Grounding fallback.
+
+        Per the grounding specification, when deterministic resolution fails:
+        1. Capture a FRESH DOM snapshot (accessibility tree) of the current page.
+        2. Present real, observed interactive elements as evidence to the LLM.
+        3. Ask it to rank candidates by semantic relevance to the element's
+           intended function — inventing selectors is forbidden.
+        4. Validate each candidate: exists, visible, enabled/editable,
+           supports the requested action, unambiguous.
+        5. Only return a candidate that passes validation.
+        """
+        if not selector:
+            return None
+        page = self._page
+        if not page or page.is_closed():
+            return None
+
+        try:
+            from ..utils.dom_pruner import prune_accessibility_tree
+            from ..utils.json_extractor import extract_json_data
+        except Exception as imp_err:
+            logger.debug(f"[M5] Grounded discovery imports unavailable: {imp_err}")
+            return None
+
+        try:
+            # STEP: fresh snapshot of the actual page
+            snapshot = await page.accessibility.snapshot() or {}
+            elements = prune_accessibility_tree(snapshot, max_elements=50)
+            if not elements:
+                return None
+            evidence = "\n".join(
+                f"  [{el.id}] role={el.role} name='{el.label}'"
+                for el in elements
+            )
+
+            act_desc = (action.action if action else "interact") or "interact"
+            value_desc = (action.value if action else "") or ""
+            intended_function = (
+                f"Action: {act_desc} | Target hint: '{selector}' | "
+                f"Value to use: '{value_desc[:120]}'"
+            )
+
+            prompt = f"""You are a browser element-discovery agent.
+INTENDED FUNCTION:
+  {intended_function}
+
+REAL INTERACTIVE ELEMENTS OBSERVED ON THE CURRENT PAGE (fresh DOM evidence):
+{evidence}
+
+TASK: Identify the element(s) that fulfil the intended function.
+Rules:
+1. Candidates MUST come from the observed elements above. NEVER invent selectors.
+2. Rank up to 3 candidates by semantic relevance and actionability.
+3. A textbox candidate must support text entry; a click candidate must be a button/link.
+
+Output ONLY valid JSON:
+{{
+  "candidates": [
+    {{"kind": "<role|aria|placeholder|text|css>",
+      "role": "<textbox|button|link|searchbox|combobox|... (for kind=role)>",
+      "match": "<accessible name / aria-label / placeholder / visible text / CSS from evidence>",
+      "reason": "<why this candidate fits>"}}
+  ]
+}}
+"""
+            llm = self._get_discovery_llm()
+            response_text, _ = await llm.complete(prompt, temperature=0.1)
+            data = extract_json_data(response_text)
+            if not data or not isinstance(data, dict):
+                return None
+            candidates = data.get("candidates") or []
+            if not isinstance(candidates, list):
+                return None
+
+            for cand in candidates[:3]:
+                if not isinstance(cand, dict):
+                    continue
+                kind = (cand.get("kind") or "").lower().strip()
+                match = (cand.get("match") or "").strip()
+                role = (cand.get("role") or "").lower().strip()
+                if not match:
+                    continue
+                try:
+                    if kind == "role" and role:
+                        loc = page.get_by_role(role, name=match).first
+                    elif kind == "aria":
+                        loc = page.locator(f"[aria-label*='{match}' i]").first
+                    elif kind == "placeholder":
+                        loc = page.locator(f"[placeholder*='{match}' i]").first
+                    elif kind == "text":
+                        loc = page.get_by_text(match, exact=False).first
+                    elif kind == "css":
+                        loc = page.locator(match).first
+                    else:
+                        continue
+                    await loc.wait_for(state="visible", timeout=min(timeout, 2500))
+
+                    # STEP: validate actionability before accepting
+                    if act_desc in ("type", "fill") and not await loc.is_editable():
+                        continue
+                    if act_desc == "click" and not await loc.is_enabled():
+                        continue
+
+                    resolved_desc = f"{kind}:{match}"
+                    # Only cache CSS-compatible resolutions (cache stores plain locators)
+                    if kind == "css":
+                        self._selector_cache[selector] = match
+                    elif kind == "aria":
+                        self._selector_cache[selector] = f"[aria-label*='{match}' i]"
+                    elif kind == "placeholder":
+                        self._selector_cache[selector] = f"[placeholder*='{match}' i]"
+                    logger.info(
+                        f"[M5] Grounded discovery resolved '{selector}' → "
+                        f"{resolved_desc} ({cand.get('reason', '')[:60]})"
+                    )
+                    return loc
+                except Exception:
+                    continue
+        except Exception as disc_err:
+            logger.debug(f"[M5] LLM-grounded discovery failed: {disc_err}")
+        return None
+
+    def _get_discovery_llm(self):
+        """Lazily create an LLM client for grounded element discovery."""
+        if not hasattr(self, "_discovery_llm"):
+            from ..llm_client import LLMClient
+            self._discovery_llm = LLMClient(self.config)
+        return self._discovery_llm
 
     # ── In-Page Product & Direct Link Extraction ──────────────────────────────
 

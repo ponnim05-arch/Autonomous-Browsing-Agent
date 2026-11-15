@@ -20,6 +20,7 @@ from ..llm_client import LLMClient
 from ..model_router import ModelTier, route_for_planning
 from ..models import ActionObject
 from ..utils.json_extractor import extract_json_data
+from .search_intelligence import SearchIntelligence, SearchTaskRepresentation
 
 logger = logging.getLogger(__name__)
 
@@ -174,6 +175,14 @@ TARGET KEYWORDS the browser understands:
 - Auth: "login_button", "sign_in"
 - Popups: "close_popup", "dismiss"
 
+ELEMENT GROUNDING:
+- Targets are FUNCTIONAL descriptors, resolved against the REAL page DOM at execution
+  time. They are not literal selectors.
+- Only use target keywords from the list above; never invent CSS/XPath/IDs.
+- If an interaction has no matching keyword, describe it with the closest functional
+  keyword (e.g. "submit_button" for an unnamed submit control) and let the executor
+  discover the real element from aria-labels, placeholders, and visible text.
+
 RULES:
 - Output ONLY valid JSON, no explanation
 - For YouTube/Video: navigate to https://www.youtube.com/ → dismiss_popup → fill search_input with the video/channel query → wait 2s → click first_video → wait 2s → click volume_max (checkpoint: true)
@@ -188,6 +197,9 @@ RULES:
 - The last step MUST be a checkpoint
 
 USER TASK: {task}
+
+DETERMINISTIC ROUTING HINT (computed from the task — you MUST follow it):
+{routing_hint}
 
 Output JSON:
 {{
@@ -217,6 +229,7 @@ class UnifiedPlanner:
     def __init__(self, config: AgentConfig = default_config):
         self.config = config
         self.llm = LLMClient(config)
+        self.search_intelligence = SearchIntelligence()
 
     async def plan(self, task: str, retry_count: int = 0) -> tuple[ExecutionPlan, int]:
         """
@@ -229,8 +242,11 @@ class UnifiedPlanner:
         Returns:
             Tuple of (ExecutionPlan, tokens_used).
         """
+        intel = self.search_intelligence.analyze(task)
         tier = route_for_planning(task_type="", retry_count=retry_count)
-        prompt = _PLAN_PROMPT.format(task=task)
+        prompt = _PLAN_PROMPT.format(
+            task=intel.raw_instruction, routing_hint=intel.routing_hint()
+        )
 
         logger.info(f"[Planner] Planning task: '{task[:80]}' (tier={tier.value})")
 
@@ -240,12 +256,108 @@ class UnifiedPlanner:
             response, tokens = await self.llm.complete_fast(prompt)
 
         plan = self._parse_plan(response, task)
+        plan = self._enforce_search_routing(plan, intel)
         logger.info(
             f"[Planner] Plan generated: {plan.task_type} | "
-            f"{len(plan.steps)} steps | {len(plan.checkpoint_indices)} checkpoints | "
+            f"{len(plan.steps)} steps | "
+            f"{len(plan.checkpoint_indices)} checkpoints | "
             f"{tokens} tokens"
         )
         return plan, tokens
+
+    def _enforce_search_routing(
+        self, plan: ExecutionPlan, intel: SearchTaskRepresentation
+    ) -> ExecutionPlan:
+        """
+        Deterministically reconcile the LLM plan with the analyzed task:
+          - The first navigation must use the resolved destination URL.
+          - Search fills must carry the clean subject/query, never the
+            full raw instruction (the primary routing bug).
+        """
+        if not plan.steps:
+            return plan
+
+        if intel.destination.url and plan.steps[0].action == "navigate":
+            nav_value = (plan.steps[0].value or "").strip()
+            if not self._same_destination(nav_value, intel.destination.url):
+                logger.info(
+                    f"[Planner] Routing override: '{nav_value}' → "
+                    f"'{intel.destination.url}' (resolved from user goal)"
+                )
+                plan.steps[0].value = intel.destination.url
+                plan.steps[0].description = f"Go to {intel.destination.name}"
+
+        raw_lower = intel.raw_instruction.strip().strip('"\'').lower()
+
+        if (
+            intel.search_strategy == "WEBSITE_SEARCH"
+            and intel.website_search_subject
+        ):
+            subject = intel.website_search_subject
+            for s in plan.steps:
+                if s.action in ("fill", "type") and "search" in (s.target or "").lower():
+                    val = (s.value or "").strip().strip("\"'")
+                    if not val or val.lower() == raw_lower or self._web_engine_url(
+                        plan.steps[0].value if plan.steps else ""
+                    ):
+                        s.value = subject
+                        s.description = f"Search inside {intel.destination.name} for '{subject}'"
+
+        elif (
+            intel.search_strategy == "WEB_SEARCH"
+            and intel.web_search_query
+        ):
+            for s in plan.steps:
+                if s.action in ("fill", "type") and (
+                    "search" in (s.target or "").lower()
+                    or (s.value or "").strip().strip("\"'").lower() == raw_lower
+                ):
+                    val = (s.value or "").strip().strip("\"'")
+                    if val.lower() == raw_lower or not val:
+                        s.value = intel.web_search_query
+                        s.description = f"Search for '{intel.web_search_query}'"
+
+        elif intel.search_strategy in ("NONE", "WEBSITE_INTERACTION") and intel.destination.url:
+            self._replace_full_instruction_fills(plan.steps, intel)
+
+        return plan
+
+    @staticmethod
+    def _replace_full_instruction_fills(
+        steps: list[PlannedStep], intel: SearchTaskRepresentation, interaction: bool = True
+    ) -> None:
+        """
+        No search was requested. If the LLM plan still fills a search/prompt
+        box with the complete raw instruction (the classic misrouting bug),
+        swap it for the actual interaction prompt.
+        """
+        raw = intel.raw_instruction.strip().strip("\"'").lower()
+        for s in steps:
+            if s.action in ("fill", "type") and (
+                (s.value or "").strip().strip("\"'").lower() == raw
+            ):
+                if intel.interaction_prompt and interaction:
+                    s.value = intel.interaction_prompt
+                    s.description = f"Perform the requested interaction on {intel.destination.name}"
+                    logger.info("[Planner] Replaced full-instruction fill with interaction prompt")
+                else:
+                    s.value = ""
+                    s.description = "No fill needed (pure navigation)"
+                    logger.info("[Planner] Cleared unrequested search fill (pure navigation task)")
+
+    @staticmethod
+    def _same_destination(a: str, b: str) -> bool:
+        if not a or not b:
+            return False
+        nav = a.lower().replace("https://", "").replace("http://", "")
+        dest = b.lower().replace("https://", "").replace("http://", "")
+        core = lambda u: u.split("/")[0].removeprefix("www.").removeprefix("m.")
+        return core(nav) == core(dest) or core(nav) in core(dest) or core(dest) in core(nav)
+
+    @staticmethod
+    def _web_engine_url(url: str) -> bool:
+        u = (url or "").lower()
+        return any(e in u for e in ("google.com", "bing.com", "duckduckgo.com"))
 
     async def replan(
         self, task: str, error: str, completed_steps: list[str],
@@ -269,6 +381,8 @@ Focus on alternative approaches. Do NOT repeat failed actions."""
 
         response, tokens = await self.llm.complete_reasoning(prompt)
         plan = self._parse_plan(response, task)
+        intel = self.search_intelligence.analyze(task)
+        plan = self._enforce_search_routing(plan, intel)
         logger.info(f"[Planner] Recovery plan: {len(plan.steps)} steps | {tokens} tokens")
         return plan, tokens
 
@@ -385,15 +499,18 @@ Focus on alternative approaches. Do NOT repeat failed actions."""
     @staticmethod
     def _fallback_plan(task: str) -> ExecutionPlan:
         """Task-aware fallback plan when LLM response is unavailable or invalid."""
+        _intel = SearchIntelligence()
+        intel = _intel.analyze(task)
         task_lower = task.lower()
         is_multi, target_count = is_multi_cart_task(task)
         clean_q = extract_clean_search_query(task)
 
         if any(k in task_lower for k in ("youtube", "video", "play", "music", "song")):
-            query = task
-            for word in ("play", "the", "in youtube", "on youtube", "video", "latest", "and put sound and volume to max", "and put volume to max", "song"):
-                query = re.sub(rf"\b{re.escape(word)}\b", "", query, flags=re.IGNORECASE)
-            query = " ".join(query.split()).strip() or task
+            query = intel.website_search_subject
+            if not query:
+                for word in ("play", "the", "in youtube", "on youtube", "video", "latest", "and put sound and volume to max", "and put volume to max", "song"):
+                    query = re.sub(rf"\b{re.escape(word)}\b", "", task, flags=re.IGNORECASE)
+                query = " ".join(query.split()).strip() or task
 
             return ExecutionPlan(
                 task_type="media_playback",
@@ -446,33 +563,34 @@ Focus on alternative approaches. Do NOT repeat failed actions."""
                 ],
             )
 
+        _intel = SearchIntelligence()
+        intel = _intel.analyze(task)
+        fb = _intel.build_fallback_steps(intel)
+        use_dest = bool(intel.destination.url and "DIRECT_NAVIGATION" in intel.intents)
+        if use_dest:
+            domain = intel.destination.url.replace("https://", "").rstrip("/")
+            task_type = (
+                "website_interaction" if intel.interaction_prompt
+                else "website_search" if intel.website_search_subject
+                else "navigation"
+            )
+        else:
+            domain = "general"
+            task_type = "web_search"
+        step_objs = [
+            PlannedStep(action=a[0], target=a[1], value=a[2], description=a[3])
+            for a in fb
+        ]
+        if step_objs:
+            step_objs[-1].checkpoint = True
         return ExecutionPlan(
-            task_type="other",
-            domain="general",
-            success_criteria="Complete the user's task",
-            steps=[
-                PlannedStep(
-                    action="navigate",
-                    value="https://www.google.com",
-                    description="Go to Google",
-                ),
-                PlannedStep(
-                    action="fill",
-                    target="search input",
-                    value=task[:100],
-                    description="Search for the task",
-                ),
-                PlannedStep(
-                    action="click",
-                    target="search button",
-                    checkpoint=True,
-                    description="Submit search",
-                ),
-                PlannedStep(
-                    action="extract",
-                    target="search results",
-                    checkpoint=True,
-                    description="Extract results",
-                ),
-            ],
+            task_type=task_type,
+            domain=domain,
+            success_criteria=(
+                f"{intel.destination.name} is open and the requested "
+                "interaction/search is performed"
+                if use_dest
+                else f"Web search results for '{intel.web_search_query}' are visible"
+            ),
+            steps=step_objs,
         )

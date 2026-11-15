@@ -39,6 +39,14 @@ Remember: Output ONLY valid JSON for the chosen action. Do not include your reas
 """
 
 
+_STEP2_SUFFIX = """STEP 2.5 - ELEMENT GROUNDING:
+  - Which observed elements ([e#] role: label) could serve the intended function?
+  - List 2-3 candidates from the ACTUAL ELEMENTS list — never invented names.
+  - Validate the best candidate: visible, enabled, supports the action, unambiguous.
+
+"""
+
+
 def build_prompt(context: PromptContext) -> str:
     """
     Build a self-reflective prompt by wrapping the dynamic prompt
@@ -54,6 +62,9 @@ def build_prompt(context: PromptContext) -> str:
             "\nNote: Previous attempts failed. Be especially critical of selector choices "
             "and consider whether the page structure may have changed.\n"
         )
+
+    # Insert the grounding step right before the final decision step
+    prefix = prefix.replace("STEP 4 - FINAL DECISION:", _STEP2_SUFFIX + "STEP 4 - FINAL DECISION:")
 
     return prefix + base + _REFLECTION_SUFFIX
 

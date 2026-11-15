@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import { apiUrl, wsUrl } from "@/lib/api";
 import { Navbar } from "@/components/Navbar";
+import { UpdateNotification } from "@/components/UpdateNotification";
 import { HomeView } from "@/views/HomeView";
 import { AgentView } from "@/views/AgentView";
 import { DashboardView } from "@/views/DashboardView";
@@ -213,6 +214,16 @@ export function App() {
             wsRef.current.close();
             wsRef.current = null;
           }
+        } else if (type === "file_results") {
+          if (data.results && data.results.length > 0) {
+            setExtractedItems(
+              data.results.map((r: any) => ({
+                name: r.name,
+                path: r.path,
+                category: r.category,
+              }))
+            );
+          }
         } else if (type === "run_finished") {
           if (data.total_steps) {
             setTotalSteps(data.total_steps);
@@ -314,6 +325,8 @@ export function App() {
         backendConnected={backendConnected}
         config={config}
       />
+
+      <UpdateNotification />
 
       <main className="pb-16">
         {activeTab === "home" && (

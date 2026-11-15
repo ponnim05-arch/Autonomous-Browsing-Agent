@@ -23,7 +23,7 @@ export const HomeView: React.FC<HomeViewProps> = ({ onStartRun, config }) => {
   const { theme } = useTheme();
   const [goal, setGoal] = useState("");
   const [strategy, setStrategy] = useState("plan_then_execute");
-  const [model, setModel] = useState("meta/llama-3.2-11b-vision-instruct");
+  const [model, setModel] = useState("nvidia/nemotron-3.5-super-vl-120b-a12b");
   const [browserMode, setBrowserMode] = useState("visible");
   const [isPlanning, setIsPlanning] = useState(false);
   const [generatedPlan, setGeneratedPlan] = useState<any>(null);
@@ -341,8 +341,8 @@ export const HomeView: React.FC<HomeViewProps> = ({ onStartRun, config }) => {
                       {m.name} ({m.tier})
                     </option>
                   )) || (
-                    <option value="meta/llama-3.2-11b-vision-instruct">
-                      Llama 3.2 11B Vision (Fast Vision)
+                    <option value="nvidia/nemotron-3.5-super-vl-120b-a12b">
+                      Nemotron 3.5 Super VL (Fast Vision)
                     </option>
                   )}
                 </select>

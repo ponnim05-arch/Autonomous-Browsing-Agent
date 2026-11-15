@@ -33,11 +33,11 @@ services:
       - key: LLM_PROVIDER
         value: nvidia
       - key: LLM_MODEL
-        value: meta/llama-3.2-11b-vision-instruct
+        value: nvidia/nemotron-3.5-super-vl-120b-a12b
       - key: FAST_MODEL
-        value: meta/llama-3.2-11b-vision-instruct
+        value: nvidia/nemotron-3.5-super-vl-120b-a12b
       - key: REASONING_MODEL
-        value: nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
+        value: nvidia/nemotron-3-ultra-550b-a55b
       - key: STORAGE_BACKEND
         value: sqlite
       - key: DB_PATH

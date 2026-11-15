@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from ..models import PromptContext
 from . import dynamic
+from .grounding import RECOVERY_GROUNDING
 
 
 _RECOVERY_PREFIX = """⚠️  RECOVERY MODE — Previous action attempts FAILED.
@@ -57,7 +58,7 @@ def build_prompt(context: PromptContext) -> str:
     if failed_selectors:
         base += f"\n\nAVOID these selectors (previously failed): {failed_selectors}"
 
-    return prefix + base + _RECOVERY_SUFFIX
+    return prefix + base + RECOVERY_GROUNDING + _RECOVERY_SUFFIX
 
 
 def build_verification_prompt(context: PromptContext) -> str:

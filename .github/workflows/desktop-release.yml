@@ -1,0 +1,98 @@
+name: Desktop Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish the installer to GitHub Releases"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-windows:
+    name: Build Windows installer
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install backend build dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r backend/requirements-desktop.txt
+
+      - name: Build React frontend
+        env:
+          VITE_API_BASE_URL: ""
+        run: |
+          npm ci --prefix frontend
+          npm run build --prefix frontend
+
+      - name: Install bundled Chromium for Playwright
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}\backend\build\ms-playwright
+        run: python -m playwright install chromium
+
+      - name: Package FastAPI backend with PyInstaller
+        run: |
+          python -m PyInstaller --noconfirm --clean --onedir --name agent-backend --paths src --collect-all playwright --collect-all tiktoken desktop_entry.py
+        working-directory: backend
+
+      - name: Install desktop dependencies
+        run: npm ci --prefix desktop
+
+      - name: Production dependency audit
+        run: |
+          npm audit --omit=dev --prefix frontend || Write-Host "Frontend production audit findings detected (non-blocking)."
+          npm audit --omit=dev --prefix desktop || Write-Host "Desktop production audit findings detected (non-blocking)."
+
+      - name: Determine publish mode
+        id: publish
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_INPUT_PUBLISH: ${{ inputs.publish }}
+        run: |
+          $mode = "never"
+          if ($env:GITHUB_EVENT_NAME -eq "push") { $mode = "always" }
+          elseif ($env:GITHUB_INPUT_PUBLISH -eq "true") { $mode = "always" }
+          "mode=$mode" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Build and publish Windows installer
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          npm run dist:win --prefix desktop -- --publish ${{ steps.publish.outputs.mode }}
+
+      - name: Upload installer artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer-${{ github.ref_name }}
+          path: |
+            desktop/release/*.exe
+            desktop/release/*.exe.blockmap
+            desktop/release/latest.yml
+          if-no-files-found: error

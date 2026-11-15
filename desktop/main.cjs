@@ -1,9 +1,10 @@
-const { app, BrowserWindow, dialog, shell } = require("electron");
+const { app, BrowserWindow, dialog, session, shell } = require("electron");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const net = require("node:net");
 const path = require("node:path");
 const crypto = require("node:crypto");
+const updateManager = require("./updater/updateManager.cjs");
 
 app.setAppUserModelId("com.ponnim05.autonomousbrowseragent");
 
@@ -80,9 +81,9 @@ async function createWindow() {
         "NVIDIA_FAST_API_KEY=",
         "NVIDIA_REASONING_API_KEY=",
         "NVIDIA_BASE_URL=https://integrate.api.nvidia.com/v1",
-        "LLM_MODEL=meta/llama-3.2-11b-vision-instruct",
-        "FAST_MODEL=meta/llama-3.2-11b-vision-instruct",
-        "REASONING_MODEL=nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+        "LLM_MODEL=nvidia/nemotron-3.5-super-vl-120b-a12b",
+        "FAST_MODEL=nvidia/nemotron-3.5-super-vl-120b-a12b",
+        "REASONING_MODEL=nvidia/nemotron-3-ultra-550b-a55b",
         "",
       ].join("\n"),
       { flag: "wx" },
@@ -93,6 +94,17 @@ async function createWindow() {
   const port = await reserveLoopbackPort();
   backendUrl = `http://127.0.0.1:${port}`;
   controlToken = crypto.randomBytes(32).toString("hex");
+
+  updateManager.init({
+    intervalMs: Number(config.AUTO_UPDATE_INTERVAL_MS) || undefined,
+    disabled:
+      config.DISABLE_AUTO_UPDATE === "1" ||
+      (!app.isPackaged && config.ENABLE_DEV_UPDATE_TEST !== "1"),
+    allowPrerelease: config.UPDATE_ALLOW_PRERELEASE === "1",
+    channel: config.UPDATE_CHANNEL,
+    logDir: userData,
+  });
+  updateManager.setTrustedOrigin(new URL(backendUrl).origin);
   const backendDir = path.join(process.resourcesPath, "backend");
   const backendExe = path.join(backendDir, "agent-backend.exe");
   const frontendDir = path.join(process.resourcesPath, "frontend");
@@ -130,6 +142,10 @@ async function createWindow() {
   backend.stderr.pipe(backendLog);
 
   await waitForBackend(backend, backendUrl, logPath);
+  session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => {
+    callback(false);
+  });
+
   const window = new BrowserWindow({
     width: 1440,
     height: 960,
@@ -137,6 +153,7 @@ async function createWindow() {
     minHeight: 700,
     show: false,
     webPreferences: {
+      preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -223,6 +240,7 @@ app.whenReady().then(async () => {
 });
 
 app.on("before-quit", (event) => {
+  updateManager.clearTimers();
   if (!shuttingDown && backend && backend.exitCode === null) {
     event.preventDefault();
     stopBackend().finally(() => app.quit());

@@ -2,7 +2,7 @@
 Module 11 — Evaluator & Dashboard Data Provider
 =================================================
 Computes experiment metrics from SQLite and provides DataFrames
-for the Streamlit dashboard.
+for API responses and dashboard charts.
 
 Metrics (per spec §3/M11):
     Task Success Rate (%)      – % of runs with status 'success'

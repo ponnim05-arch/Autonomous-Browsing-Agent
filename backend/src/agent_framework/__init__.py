@@ -16,7 +16,6 @@ Modules:
     M9  repair_engine      – Generate repair amendments on failure
     M10 logger             – SQLite + JSONL telemetry
     M11 evaluator          – Compute & compare metrics
-    M12 ui/app.py          – Streamlit interface
 """
 
 __version__ = "1.0.0"
