@@ -35,7 +35,7 @@ try:
 except ImportError:
     async_playwright = None
 
-from ..config import AgentConfig, default_config
+from ..config import IS_SERVER, AgentConfig, default_config
 from ..models import ActionObject
 from ..utils.aria_snapshot import REF_PATTERN, capture_tree
 
@@ -97,6 +97,8 @@ class BrowserExecutor:
     _shared_browser: Any = None
     _shared_context: Any = None
     _shared_page: Any = None
+    # The executors whose run is using the shared browser now
+    _in_use: set[int] = set()
 
     @classmethod
     async def close_shared_session(cls) -> None:
@@ -149,6 +151,7 @@ class BrowserExecutor:
         self._fallback_sampler_task: Optional[asyncio.Task] = None
         self._last_frame_time: float = 0.0
         self._current_step_index: int = 0
+        self.page_crashed = False
         # Selector cache: description → CSS selector
         self._selector_cache: dict[str, str] = {}
         self._last_extracted_items: list[dict[str, Any]] = []
@@ -188,6 +191,10 @@ class BrowserExecutor:
         if not page or page.is_closed():
             return
         await self._stop_screencast()
+        try:
+            page.on("crash", self._on_page_crash)
+        except Exception:
+            pass
 
         # Try CDP Screencast first (Chromium native compositor streaming)
         if hasattr(page.context, "new_cdp_session"):
@@ -242,6 +249,9 @@ class BrowserExecutor:
         # Resilient fallback sampler for non-CDP browsers
         self._screencast_active = True
         self._fallback_sampler_task = asyncio.create_task(self._frame_sampler_loop(page))
+
+    def _on_page_crash(self, *_: Any) -> None:
+        self.page_crashed = True
 
     async def _frame_sampler_loop(self, page: Any) -> None:
         """Fallback sampler capturing frames every 200ms."""
@@ -526,6 +536,7 @@ class BrowserExecutor:
                     self._activate_os_window()
 
                     self._is_started = True
+                    BrowserExecutor._in_use.add(id(self))
                     self._reused_shared_session = True
                     await self._start_screencast(self._page)
                     await self._capture_and_emit_immediate_frame("Browser Session Ready")
@@ -574,6 +585,7 @@ class BrowserExecutor:
                     BrowserExecutor._shared_page = self._page
 
                 self._is_started = True
+                BrowserExecutor._in_use.add(id(self))
                 await self._start_screencast(self._page)
                 await self._capture_and_emit_immediate_frame("Browser Session Ready")
                 self._emit_status("browser_started", f"✅ Browser started (mode={browser_mode}, type={self.config.browser_type}, headless={self.config.headless})")
@@ -745,7 +757,9 @@ class BrowserExecutor:
         except Exception as e:
             logger.debug(f"[M5] Could not add link init script: {e}")
 
-        # Auto-track and focus any new tabs that are opened
+        self._page = await self._context.new_page()
+
+        # Auto-track and focus any new tabs that are opened (after the first, which is ours)
         def _handle_new_tab(new_p):
             logger.info(f"[M5] New tab opened: {new_p.url}. Keeping active page updated.")
             asyncio.create_task(self._handle_new_tab(new_p))
@@ -757,7 +771,6 @@ class BrowserExecutor:
         except Exception:
             pass
 
-        self._page = await self._context.new_page()
         try:
             await self._page.bring_to_front()
         except Exception:
@@ -772,8 +785,6 @@ class BrowserExecutor:
         3. System Chrome (channel='chrome') — skipped on Linux servers
         4. Playwright bundled Chromium
         """
-        from ..config import IS_SERVER
-
         launch_attempts = []
         is_linux = sys.platform.startswith("linux")
 
@@ -872,6 +883,11 @@ class BrowserExecutor:
         full cleanup to avoid leaving stale shared pointers that poison future runs.
         """
         await self._stop_screencast()
+        BrowserExecutor._in_use.discard(id(self))
+        # Nobody can see a browser window on a server, and a page left open
+        # there takes the memory the next run needs.
+        if IS_SERVER and self.reuse_session and not BrowserExecutor._in_use:
+            force_close = True
         keep_open = getattr(self.config, "keep_browser_open", False)
 
         # Only keep the browser alive if it's actually healthy.

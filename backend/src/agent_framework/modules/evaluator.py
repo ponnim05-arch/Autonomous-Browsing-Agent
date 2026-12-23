@@ -15,14 +15,12 @@ Metrics (per spec §3/M11):
 from __future__ import annotations
 
 import logging
-from typing import Optional
+from typing import Any, Optional
 
 try:
     import aiosqlite
 except ImportError:
     aiosqlite = None
-import pandas as pd
-
 from ..config import AgentConfig, default_config
 from ..models import MetricsSummary
 from .logger import ExperimentLogger
@@ -33,7 +31,7 @@ logger = logging.getLogger(__name__)
 class Evaluator:
     """
     Module 11: Async metrics engine. Queries SQLite and returns
-    MetricsSummary objects or DataFrames for charting.
+    MetricsSummary objects or plain records for charting.
     """
 
     def __init__(self, config: AgentConfig = default_config):
@@ -91,12 +89,12 @@ class Evaluator:
 
     # ── Strategy Comparison ───────────────────────────────────────
 
-    async def compare_strategies(self) -> pd.DataFrame:
+    async def compare_strategies(self) -> list[dict[str, Any]]:
         """
         Aggregate metrics across all completed runs, grouped by strategy.
 
         Returns:
-            DataFrame with columns:
+            One record per strategy, with:
             strategy | task_success_rate | avg_retries | avg_completion_time_sec
             | avg_token_usage | action_accuracy | total_runs
         """
@@ -146,18 +144,12 @@ class Evaluator:
                 "action_accuracy": acc_map.get(strat, 0.0),
             })
 
-        if not data:
-            return pd.DataFrame(columns=[
-                "strategy", "total_runs", "task_success_rate", "avg_retries",
-                "avg_completion_time_sec", "avg_token_usage", "action_accuracy",
-            ])
-
-        return pd.DataFrame(data)
+        return data
 
     # ── Run History ───────────────────────────────────────────────
 
-    async def get_run_history(self, limit: int = 50) -> pd.DataFrame:
-        """Return the most recent N runs as a DataFrame."""
+    async def get_run_history(self, limit: int = 50) -> list[dict[str, Any]]:
+        """Return the most recent N runs, newest first."""
         await ExperimentLogger(self.config).ensure_schema()
         async with aiosqlite.connect(self.config.db_path) as db:
             db.row_factory = aiosqlite.Row
@@ -171,11 +163,9 @@ class Evaluator:
             ) as cur:
                 rows = await cur.fetchall()
 
-        if not rows:
-            return pd.DataFrame()
-        return pd.DataFrame([dict(r) for r in rows])
+        return [dict(r) for r in rows]
 
-    async def get_run_steps(self, run_id: str) -> pd.DataFrame:
+    async def get_run_steps(self, run_id: str) -> list[dict[str, Any]]:
         """Return all action steps for a specific run."""
         async with aiosqlite.connect(self.config.db_path) as db:
             db.row_factory = aiosqlite.Row
@@ -185,11 +175,9 @@ class Evaluator:
             ) as cur:
                 rows = await cur.fetchall()
 
-        if not rows:
-            return pd.DataFrame()
-        return pd.DataFrame([dict(r) for r in rows])
+        return [dict(r) for r in rows]
 
-    async def get_run_repairs(self, run_id: str) -> pd.DataFrame:
+    async def get_run_repairs(self, run_id: str) -> list[dict[str, Any]]:
         """Return all repair events for a specific run."""
         async with aiosqlite.connect(self.config.db_path) as db:
             db.row_factory = aiosqlite.Row
@@ -199,6 +187,4 @@ class Evaluator:
             ) as cur:
                 rows = await cur.fetchall()
 
-        if not rows:
-            return pd.DataFrame()
-        return pd.DataFrame([dict(r) for r in rows])
+        return [dict(r) for r in rows]
