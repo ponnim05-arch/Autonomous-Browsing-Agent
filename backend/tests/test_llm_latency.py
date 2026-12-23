@@ -128,3 +128,12 @@ async def test_a_silent_server_is_given_up_after_the_configured_time(server, no_
         await _client(llm_timeout_sec=0.2).complete("hi")
 
     assert len(server.bodies) == 3
+
+
+@pytest.mark.parametrize("status", [401, 403])
+@pytest.mark.parametrize("method", ["complete", "complete_fast", "complete_reasoning"])
+@pytest.mark.asyncio
+async def test_a_refused_key_is_explained(server, status, method):
+    server.status = status
+    with pytest.raises(LLMError, match=rf"NVIDIA refused the API key \(error {status}\).*Settings"):
+        await getattr(_client(), method)("hi")
