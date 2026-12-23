@@ -82,11 +82,30 @@ jobs:
           elseif ($env:GITHUB_INPUT_PUBLISH -eq "true") { $mode = "always" }
           "mode=$mode" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
+      # electron-builder uploads several files at once and each upload would create
+      # the release, so all but the first failed. A draft also stays hidden until
+      # every file is there.
+      - name: Prepare a draft release
+        if: steps.publish.outputs.mode == 'always'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $version = (Get-Content desktop/package.json -Raw | ConvertFrom-Json).version
+          gh release view "v$version" *> $null || gh release create "v$version" --draft --target $env:GITHUB_SHA --title $version --generate-notes
+
       - name: Build and publish Windows installer
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           npm run dist:win --prefix desktop -- --publish ${{ steps.publish.outputs.mode }}
+
+      - name: Publish the release
+        if: steps.publish.outputs.mode == 'always'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $version = (Get-Content desktop/package.json -Raw | ConvertFrom-Json).version
+          gh release edit "v$version" --draft=false
 
       - name: Upload installer artifacts
         if: always()
