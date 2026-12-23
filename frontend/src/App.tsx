@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
-import { apiUrl, wsUrl } from "@/lib/api";
+import { apiUrl, apiFetch, apiSocket, getApiToken } from "@/lib/api";
 import { Navbar } from "@/components/Navbar";
 import { UpdateNotification } from "@/components/UpdateNotification";
 import { HomeView } from "@/views/HomeView";
@@ -28,6 +28,8 @@ export function App() {
   const [extractedItems, setExtractedItems] = useState<any[]>([]);
 
   const wsRef = useRef<WebSocket | null>(null);
+  // Why the backend refuses this browser, if it does
+  const [accessProblem, setAccessProblem] = useState<string | null>(null);
 
   // When the app window closes/reloads, tell the backend to stop all agents,
   // cancel active tasks and close browser sessions. sendBeacon survives page
@@ -36,10 +38,11 @@ export function App() {
     const shutdownBeacon = () => {
       try {
         const url = apiUrl("/api/shutdown");
-        if (navigator.sendBeacon) {
+        // A beacon cannot carry the access token
+        if (navigator.sendBeacon && !getApiToken()) {
           navigator.sendBeacon(url, new Blob(["{}"], { type: "application/json" }));
         } else {
-          fetch(url, { method: "POST", keepalive: true }).catch(() => {});
+          apiFetch("/api/shutdown", { method: "POST", keepalive: true }).catch(() => {});
         }
       } catch {
         /* best-effort */
@@ -66,16 +69,20 @@ export function App() {
     return () => clearInterval(interval);
   }, []);
 
-  const checkHealth = async () => {
+  const checkHealth = async (refreshConfig = false) => {
     try {
-      const res = await fetch(apiUrl("/api/health"));
+      const res = await apiFetch("/api/health");
       if (res.ok) {
         setBackendConnected(true);
-        if (!config) {
-          const cfgRes = await fetch(apiUrl("/api/config"));
+        if (!config || refreshConfig) {
+          const cfgRes = await apiFetch("/api/config");
           if (cfgRes.ok) {
             const data = await cfgRes.json();
             setConfig(data);
+            setAccessProblem(null);
+          } else if ([401, 403, 503].includes(cfgRes.status)) {
+            const refusal = await cfgRes.json().catch(() => ({}));
+            setAccessProblem(refusal.detail || "The backend refused this browser.");
           }
         }
       } else {
@@ -107,7 +114,7 @@ export function App() {
     setActiveTab("agent");
 
     try {
-      const res = await fetch(apiUrl("/api/run"), {
+      const res = await apiFetch("/api/run", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(params),
@@ -132,7 +139,7 @@ export function App() {
       wsRef.current.close();
     }
 
-    const ws = new WebSocket(wsUrl(`/ws/agent/${runId}`));
+    const ws = apiSocket(`/ws/agent/${runId}`);
     wsRef.current = ws;
 
     ws.onopen = () => {
@@ -268,7 +275,7 @@ export function App() {
   const handleStopRun = async () => {
     if (!activeRunId) return;
     try {
-      await fetch(apiUrl(`/api/stop/${activeRunId}`), { method: "POST" });
+      await apiFetch(`/api/stop/${activeRunId}`, { method: "POST" });
       setAgentStatus("idle");
       setLogs((prev) => [...prev, { type: "info", message: "Agent stopped by user." }]);
     } catch (e) {
@@ -307,7 +314,7 @@ export function App() {
     }
     if (runId) {
       try {
-        await fetch(apiUrl(`/api/runs/${runId}/clear`), { method: "POST" });
+        await apiFetch(`/api/runs/${runId}/clear`, { method: "POST" });
       } catch (e) {
         console.debug("Could not notify backend of run clear:", e);
       }
@@ -327,6 +334,17 @@ export function App() {
       />
 
       <UpdateNotification />
+
+      {accessProblem && (
+        <div role="alert" className="mx-auto mt-4 flex max-w-7xl items-center justify-between gap-4 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-300">
+          <span>{accessProblem}</span>
+          {activeTab !== "settings" && (
+            <button className="shrink-0 font-semibold underline" onClick={() => setActiveTab("settings")}>
+              Open Settings
+            </button>
+          )}
+        </div>
+      )}
 
       <main className="pb-16">
         {activeTab === "home" && (
@@ -354,7 +372,7 @@ export function App() {
         )}
         {activeTab === "dashboard" && <DashboardView />}
         {activeTab === "inspector" && <InspectorView />}
-        {activeTab === "settings" && <SettingsView />}
+        {activeTab === "settings" && <SettingsView onTokenSaved={() => checkHealth(true)} />}
       </main>
     </div>
   );

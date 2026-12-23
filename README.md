@@ -381,6 +381,19 @@ The repository is pre-configured for zero-friction split cloud deployment:
    - Create a Web Service using the included `render.yaml` blueprint with Root Directory set to `backend`.
    - The startup script `backend/start.sh` automatically installs headless Chromium dependencies (`playwright install chromium --with-deps`) and boots Uvicorn.
    - Configure `NVIDIA_API_KEY` and set `CORS_ORIGINS=https://<your-project>.vercel.app`.
+   - Set `API_TOKEN` (the blueprint generates one) and enter it in the web app's **Settings**. See Access Control below.
+
+---
+
+### Access Control
+
+The API can run the browser agent, open local files and change your saved keys, so it is not open to everyone:
+
+- **On your own computer** no login is needed. Without `API_TOKEN`, the server answers only requests from the same machine, addressed to `localhost` or `127.0.0.1`, and not sent by another website's page.
+- **Anywhere else** set `API_TOKEN` to a long random value and enter the same value on the web app's **Settings** page. A hosted server (Render, or `IS_SERVER=true`) refuses everything except the health check until it is set.
+- Also set it if you share your local server in any way: a reverse proxy, a tunnel, `vite --host` or Codespaces.
+
+The token travels with every request, so use HTTPS outside your own computer.
 
 ---
 

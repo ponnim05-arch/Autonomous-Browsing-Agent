@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback } from "react";
-import { apiUrl } from "@/lib/api";
+import { apiFetch, getApiToken, setApiToken } from "@/lib/api";
 import {
   Key,
   ExternalLink,
@@ -37,7 +37,7 @@ interface SettingsData {
   providers: Provider[];
 }
 
-export const SettingsView: React.FC = () => {
+export const SettingsView: React.FC<{ onTokenSaved?: () => void }> = ({ onTokenSaved }) => {
   const [data, setData] = useState<SettingsData | null>(null);
   const [formValues, setFormValues] = useState<Record<string, string>>({});
   const [visibleFields, setVisibleFields] = useState<Record<string, boolean>>({});
@@ -45,15 +45,21 @@ export const SettingsView: React.FC = () => {
   const [saving, setSaving] = useState(false);
   const [saveStatus, setSaveStatus] = useState<"idle" | "success" | "error">("idle");
   const [errorMessage, setErrorMessage] = useState("");
+  const [token, setToken] = useState(getApiToken);
+  const [tokenSaved, setTokenSaved] = useState(false);
 
   const fetchKeys = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch(apiUrl("/api/settings/keys"));
-      if (!res.ok) throw new Error("Failed to fetch settings");
+      const res = await apiFetch("/api/settings/keys");
+      if (!res.ok) {
+        const refusal = await res.json().catch(() => ({}));
+        throw new Error(refusal.detail || "Failed to fetch settings");
+      }
       const json: SettingsData = await res.json();
       setData(json);
       setFormValues(json.keys);
+      setErrorMessage("");
     } catch (err: any) {
       setErrorMessage(err.message);
     } finally {
@@ -78,12 +84,15 @@ export const SettingsView: React.FC = () => {
     setSaving(true);
     setSaveStatus("idle");
     try {
-      const res = await fetch(apiUrl("/api/settings/keys"), {
+      const res = await apiFetch("/api/settings/keys", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(formValues),
       });
-      if (!res.ok) throw new Error("Failed to save keys");
+      if (!res.ok) {
+        const refusal = await res.json().catch(() => ({}));
+        throw new Error(refusal.detail || "Failed to save keys");
+      }
       setSaveStatus("success");
       // Refresh to show updated masked keys
       setTimeout(() => fetchKeys(), 1200);
@@ -93,6 +102,13 @@ export const SettingsView: React.FC = () => {
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleSaveToken = async () => {
+    setApiToken(token);
+    setTokenSaved(true);
+    onTokenSaved?.();
+    await fetchKeys();
   };
 
   const hasChanges = data
@@ -181,6 +197,38 @@ export const SettingsView: React.FC = () => {
           </Button>
         </div>
       </div>
+
+      {/* The desktop app talks to its own computer and needs no token */}
+      {!isDesktopApp && (
+        <div className="space-y-2 rounded-xl border border-zinc-800 bg-zinc-900/40 p-4">
+          <label htmlFor="access-token" className="text-sm font-semibold text-white">Access token</label>
+          <p className="text-xs text-zinc-400">
+            Only needed when the backend runs on another computer or a hosting service. Enter the value of
+            API_TOKEN set there. It is stored in this browser.
+          </p>
+          <div className="flex gap-2">
+            <input
+              id="access-token"
+              type="password"
+              autoComplete="off"
+              value={token}
+              onChange={(e) => {
+                setToken(e.target.value);
+                setTokenSaved(false);
+              }}
+              className="min-w-0 flex-1 rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-white outline-none focus:border-emerald-500"
+            />
+            <Button size="sm" variant="secondary" onClick={handleSaveToken}>
+              {tokenSaved ? "Saved" : "Save token"}
+            </Button>
+          </div>
+        </div>
+      )}
+      {!data && errorMessage && (
+        <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">
+          {errorMessage}
+        </div>
+      )}
 
       {/* Status Toast */}
       {saveStatus === "success" && (

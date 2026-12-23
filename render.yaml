@@ -48,3 +48,7 @@ services:
       # CORS_ORIGINS = https://<your-project>.vercel.app
       - key: CORS_ORIGINS
         sync: false
+      # The API refuses every request until this is set. Render generates it;
+      # copy it from the dashboard into the web app's Settings page.
+      - key: API_TOKEN
+        generateValue: true
