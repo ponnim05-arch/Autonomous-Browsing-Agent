@@ -68,6 +68,8 @@ jobs:
         run: |
           npm audit --omit=dev --prefix frontend || Write-Host "Frontend production audit findings detected (non-blocking)."
           npm audit --omit=dev --prefix desktop || Write-Host "Desktop production audit findings detected (non-blocking)."
+          # PowerShell would end the step with the exit code of the last npm audit
+          exit 0
 
       - name: Determine publish mode
         id: publish
