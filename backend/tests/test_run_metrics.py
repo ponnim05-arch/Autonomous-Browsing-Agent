@@ -34,7 +34,7 @@ class FakeModel:
                     "new_strategy": "dynamic", "retry_count": 1}
         elif "sub-tasks:" in low:
             data = [{"step": n + 1, "type": "search", "goal": "g"} for n in range(self.subtasks)]
-        elif '"selector"' in prompt and "ELEMENTS" in prompt:
+        elif '"selector"' in prompt and "elements" in low:
             data = {"action": "click", "selector": "e2"}
         elif "browser automation planner" in low or '"steps"' in prompt:
             data = {"task_type": "search", "domain": "x.com",
@@ -50,6 +50,7 @@ class FakeBrowser:
 
     failures = 1
     on_action = None
+    title = "Mouse"
 
     def __init__(self, *args, **kwargs):
         self.left = type(self).failures
@@ -68,7 +69,7 @@ class FakeBrowser:
                 ok = False
             if type(self).on_action:
                 type(self).on_action()
-        return {"url": "http://x.test/", "title": "Mouse", "accessibility_tree": {},
+        return {"url": "http://x.test/", "title": type(self).title, "accessibility_tree": {},
                 "action_success": ok, "action_error": None if ok else "not found"}
 
 
@@ -82,12 +83,14 @@ def model(monkeypatch):
     monkeypatch.setattr(server, "BrowserExecutor", FakeBrowser)
     FakeBrowser.failures = 1
     FakeBrowser.on_action = None
+    FakeBrowser.title = "Mouse"
     return fake
 
 
 async def _run(tmp_path, strategy, plan=None, cancel=None, goal=GOAL, name="a"):
     config = AgentConfig(
         llm_provider="nvidia", storage_backend="sqlite", export_csv_on_complete=False,
+        experiment_strategy=strategy,  # as POST /api/run does
         db_path=str(tmp_path / f"{name}.db"), log_dir=str(tmp_path / f"{name}-logs"),
     )
     run_id = await ExperimentLogger(config).start_run(goal, strategy)

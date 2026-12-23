@@ -1475,6 +1475,7 @@ async def _execute_agentic_run(
             step_counter = 0
             steps_succeeded = 0
             failed_steps: list[dict] = []
+            unrecovered_steps: list[int] = []  # sub-tasks no retry made good
 
             for st_idx, sub_task in enumerate(subtasks):
                 if cancel_event.is_set():
@@ -1482,6 +1483,7 @@ async def _execute_agentic_run(
                     await _end_cancelled_run(run_id, exp_logger, metrics)
                     return
 
+                succeeded_before = steps_succeeded
                 retry_count = 0
                 amendment = None
                 sub_done = False
@@ -1647,6 +1649,9 @@ async def _execute_agentic_run(
                     history.append(action)
                     step_counter += 1
 
+                if steps_succeeded == succeeded_before:
+                    unrecovered_steps.append(st_idx)
+
                 await asyncio.sleep(0.15)
 
             # ── Goal verification ────────────────────────────────────────
@@ -1654,7 +1659,7 @@ async def _execute_agentic_run(
             final_title = prev_page.title if prev_page else None
 
             goal_verified, verification_message = _verify_goal_heuristic(
-                goal, final_url, final_title, steps_succeeded, total_steps, failed_steps
+                goal, final_url, final_title, steps_succeeded, total_steps, unrecovered_steps
             )
 
             metrics.stop()
@@ -1664,9 +1669,6 @@ async def _execute_agentic_run(
             if goal_verified:
                 run_status = "success"
                 run_message = f"🎉 {verification_message}"
-            elif steps_succeeded > 0:
-                run_status = "success"
-                run_message = f"⚠️ {verification_message}"
             else:
                 run_status = "failed"
                 run_message = f"❌ {verification_message}"
@@ -2336,9 +2338,6 @@ async def execute_agent_run(
             if goal_verified:
                 run_status = "success"
                 run_message = f"🎉 {verification_message}"
-            elif steps_succeeded > 0 and not halted:
-                run_status = "success"
-                run_message = f"⚠️ {verification_message}"
             else:
                 run_status = "failed"
                 run_message = f"❌ {verification_message}"

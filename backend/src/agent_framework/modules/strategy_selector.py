@@ -39,6 +39,7 @@ class StrategySelector:
     Module 3: Selects the prompting strategy for each pipeline step.
 
     Selection priority:
+        0. "static" (the baseline) is always kept, even on retries
         1. If VerificationResult.status == "failure" and retries >= threshold → failure_recovery
         2. If configured experiment_strategy is "auto" → use task-type heuristic
         3. Otherwise → use experiment_strategy from config (A/B experiment mode)
@@ -93,6 +94,10 @@ class StrategySelector:
         retry_count: int,
         last_verification: VerificationResult | None,
     ) -> str:
+        # The static baseline is the experiment's control: it never adapts.
+        if self.config.experiment_strategy == "static":
+            return "static"
+
         # Rule 1: Auto-escalate on failure after threshold
         if (
             self.config.auto_escalate_on_retry
@@ -108,9 +113,9 @@ class StrategySelector:
             and last_verification.status == "failure"
             and retry_count > 0
         ):
-            # Escalate from static/dynamic to self_reflective
+            # Escalate from dynamic to self_reflective
             current = self.config.experiment_strategy
-            if current in ("static", "dynamic"):
+            if current == "dynamic":
                 return "self_reflective"
 
         # Rule 3: Use experiment_strategy from config (A/B mode)
