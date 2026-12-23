@@ -2530,6 +2530,14 @@ Output ONLY valid JSON:
             logger.warning(f"[M5] In-page extraction failed: {exc}")
             return []
 
+    async def page_text(self) -> str:
+        """The visible text of the current page, for answering the user's question."""
+        try:
+            return await self._page.evaluate("() => document.body ? document.body.innerText : ''")
+        except Exception as exc:
+            logger.warning(f"[M5] Could not read page text: {exc}")
+            return ""
+
     # ── Multi-Item Cart Execution ─────────────────────────────────────────────
 
     async def _add_all_to_cart(self, action: ActionObject, timeout: int) -> None:

@@ -70,8 +70,9 @@ from agent_framework.modules.browser_executor import (
     BrowserNotStartedError,
     BrowserStartupError,
 )
-from agent_framework.llm_client import usage_collector
+from agent_framework.llm_client import LLMClient, usage_collector
 from agent_framework.modules.action_selector import ActionSelector
+from agent_framework.modules.answerer import answer_goal, asks_for_information
 from agent_framework.modules.evaluator import Evaluator
 from agent_framework.modules.intent_parser import IntentParser
 from agent_framework.modules.logger import ExperimentLogger
@@ -1411,6 +1412,23 @@ def _verify_goal_heuristic(goal: str, final_url: str | None, final_title: str | 
     return False, "No actions completed successfully."
 
 
+async def _answer_for_user(goal: str, browser, page_state, config: AgentConfig) -> dict | None:
+    """The answer to what the goal asks, read from the final page. None if it asks nothing."""
+    if not asks_for_information(goal):
+        return None
+    items = list(getattr(page_state, "extracted_items", None) or [])
+    return await answer_goal(LLMClient(config), goal, await browser.page_text(), items)
+
+
+def _outcome_message(verified: bool, verification_message: str, answer: dict | None) -> tuple:
+    """A page without the requested information is not a success."""
+    if not answer:
+        return verified, verification_message
+    if verified:
+        return answer["found"], answer["answer"]
+    return False, f"{answer['answer']} — {verification_message}"
+
+
 MAX_ACTION_RETRIES = 2
 
 AGENTIC_STRATEGIES = {"dynamic", "static", "self_reflective", "failure_recovery"}
@@ -1465,6 +1483,9 @@ async def _execute_agentic_run(
         # ── M2: Task decomposition ───────────────────────────────────
         await ws_manager.broadcast(run_id, "status", {"message": "🧩 Decomposing goal into sub-tasks (TaskDecomposer)..."})
         subtasks = await task_decomposer.decompose(goal_obj)
+        # A browser cannot "verify": those steps could only wait, fail and repair in
+        # a loop. The goal is checked, and answered, once all the steps are done.
+        subtasks = [st for st in subtasks if st.type != "verify"] or subtasks
         total_steps = len(subtasks)
 
         steps_data = [{"action": st.type, "description": st.goal, "checkpoint": st.type == "verify"} for st in subtasks]
@@ -1673,6 +1694,12 @@ async def _execute_agentic_run(
             goal_verified, verification_message = _verify_goal_heuristic(
                 goal, final_url, final_title, steps_succeeded, total_steps, failed_steps
             )
+            answer = None
+            if steps_succeeded:  # before metrics stop, so the call is counted
+                answer = await _answer_for_user(goal, browser, prev_page, config)
+            goal_verified, verification_message = _outcome_message(
+                goal_verified, verification_message, answer
+            )
 
             metrics.stop()
             m = getattr(metrics, "metrics", None)
@@ -1703,6 +1730,7 @@ async def _execute_agentic_run(
                 "status": run_status,
                 "summary": final_summary,
                 "message": run_message,
+                "answer": answer["answer"] if answer else None,
                 "final_url": final_url,
                 "final_title": final_title,
                 "final_screenshot": screenshot_rel,
@@ -2341,6 +2369,12 @@ async def execute_agent_run(
             goal_verified, verification_message = _verify_goal_heuristic(
                 goal, final_url, final_title, steps_succeeded, total_steps, failed_steps
             )
+            answer = None
+            if steps_succeeded:  # before metrics stop, so the call is counted
+                answer = await _answer_for_user(goal, browser, prev_page, config)
+            goal_verified, verification_message = _outcome_message(
+                goal_verified, verification_message, answer
+            )
 
             metrics.stop()
             m = getattr(metrics, "metrics", None)
@@ -2378,6 +2412,7 @@ async def execute_agent_run(
                     "status": run_status,
                     "summary": final_summary,
                     "message": run_message,
+                    "answer": answer["answer"] if answer else None,
                     "final_url": final_url,
                     "final_title": final_title,
                     "final_screenshot": screenshot_rel,
