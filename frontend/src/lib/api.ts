@@ -23,3 +23,42 @@ export function wsUrl(path: string): string {
   const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
   return `${protocol}//${window.location.host}${path}`;
 }
+
+// The access token the server asks for when it is not on this computer
+// (API_TOKEN). It is kept in this browser only, never built into the app.
+const TOKEN_KEY = "aba_api_token";
+
+export function getApiToken(): string {
+  try {
+    return localStorage.getItem(TOKEN_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function setApiToken(token: string): void {
+  try {
+    if (token.trim()) localStorage.setItem(TOKEN_KEY, token.trim());
+    else localStorage.removeItem(TOKEN_KEY);
+  } catch {
+    /* storage unavailable */
+  }
+}
+
+/** fetch() for the backend: every API request goes through here. */
+export function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  const headers = new Headers(init.headers);
+  const token = getApiToken();
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  return fetch(apiUrl(path), { ...init, headers });
+}
+
+/** Open a backend WebSocket. Browsers cannot set headers on one, so the token
+ * is offered as a subprotocol, base64url encoded. */
+export function apiSocket(path: string): WebSocket {
+  const token = getApiToken();
+  if (!token) return new WebSocket(wsUrl(path));
+  const bytes = String.fromCharCode(...new TextEncoder().encode(token));
+  const encoded = btoa(bytes).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return new WebSocket(wsUrl(path), ["access-token", encoded]);
+}

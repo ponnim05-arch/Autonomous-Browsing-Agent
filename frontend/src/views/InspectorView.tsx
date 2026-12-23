@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { apiUrl } from "@/lib/api";
+import { apiFetch } from "@/lib/api";
 import { runStats } from "@/lib/metrics";
 import { Search, Terminal, AlertTriangle, CheckCircle, Clock, Wrench, Shield, ChevronRight, Trash2, RefreshCw } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -20,7 +20,7 @@ export const InspectorView: React.FC = () => {
 
   const fetchRuns = async () => {
     try {
-      const res = await fetch(apiUrl("/api/runs?limit=50"));
+      const res = await apiFetch("/api/runs?limit=50");
       if (res.ok) {
         const data = await res.json();
         setRuns(data);
@@ -37,7 +37,7 @@ export const InspectorView: React.FC = () => {
   const fetchRunDetails = async (runId: string) => {
     try {
       setLoading(true);
-      const res = await fetch(apiUrl(`/api/runs/${runId}`));
+      const res = await apiFetch(`/api/runs/${runId}`);
       if (res.ok) {
         const data = await res.json();
         setRunDetails(data);
@@ -58,7 +58,7 @@ export const InspectorView: React.FC = () => {
     if (!window.confirm(`Delete run ${runId} and all of its recorded steps, repairs and screenshots?`)) return;
     setDeletingRunId(runId);
     try {
-      const res = await fetch(apiUrl(`/api/runs/${runId}`), { method: "DELETE" });
+      const res = await apiFetch(`/api/runs/${runId}`, { method: "DELETE" });
       if (res.ok) {
         if (selectedRunId === runId) {
           setSelectedRunId(null);
@@ -81,7 +81,7 @@ export const InspectorView: React.FC = () => {
     if (!window.confirm("Clear ALL recorded runs? This permanently deletes every run, step, repair and screenshot from the database.")) return;
     setClearingAll(true);
     try {
-      const res = await fetch(apiUrl("/api/runs"), { method: "DELETE" });
+      const res = await apiFetch("/api/runs", { method: "DELETE" });
       if (res.ok) {
         setSelectedRunId(null);
         setRunDetails(null);

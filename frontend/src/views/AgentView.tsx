@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
-import { apiUrl } from "@/lib/api";
+import { apiFetch } from "@/lib/api";
 import {
   Globe,
   RefreshCw,
@@ -130,7 +130,7 @@ export const AgentView: React.FC<AgentViewProps> = ({
 
     setVideosLoading(true);
     const encodedQuery = encodeURIComponent(goal.trim());
-    fetch(apiUrl(`/api/related-videos?query=${encodedQuery}`))
+    apiFetch(`/api/related-videos?query=${encodedQuery}`)
       .then((res) => (res.ok ? res.json() : []))
       .then((data) => {
         setRelatedVideos(Array.isArray(data) ? data : []);

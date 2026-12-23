@@ -128,6 +128,8 @@ async function createWindow() {
       PLAYWRIGHT_BROWSERS_PATH: browserDir,
       DESKTOP_CONTROL_TOKEN: controlToken,
       IS_SERVER: "false",
+      // The backend is private to this computer; ignore any API_TOKEN in the environment
+      API_TOKEN: "",
       BROWSER_MODE: config.BROWSER_MODE || "visible",
       HEADLESS: config.HEADLESS || "false",
       BROWSER_TYPE: config.BROWSER_TYPE || "chromium",
