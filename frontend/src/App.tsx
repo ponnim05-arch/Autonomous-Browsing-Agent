@@ -1,17 +1,23 @@
-import React, { useState, useEffect, useRef, lazy, Suspense } from "react";
+import { useState, useEffect, useRef } from "react";
+import { flushSync } from "react-dom";
 import { apiUrl, apiFetch, apiSocket, getApiToken } from "@/lib/api";
 import { addNewItems } from "@/lib/items";
+import { plainMessage } from "@/lib/text";
+import { Button } from "@/components/ui/button";
+import { Notice } from "@/components/ui/status";
 import { Navbar } from "@/components/Navbar";
 import { UpdateNotification } from "@/components/UpdateNotification";
 import { HomeView } from "@/views/HomeView";
-import { AgentView } from "@/views/AgentView";
+import { AgentView, type RunOutcome } from "@/views/AgentView";
+import { DashboardView } from "@/views/DashboardView";
 import { InspectorView } from "@/views/InspectorView";
 import { SettingsView } from "@/views/SettingsView";
 
-// The charts are most of the script, and only this tab draws them.
-const DashboardView = lazy(() =>
-  import("@/views/DashboardView").then((m) => ({ default: m.DashboardView }))
-);
+/** Lets the task box grow into the browser window, where the browser supports it. */
+function withTransition(update: () => void) {
+  if (document.startViewTransition) document.startViewTransition(() => flushSync(update));
+  else update();
+}
 
 export function App() {
   const [activeTab, setActiveTab] = useState("home");
@@ -31,6 +37,7 @@ export function App() {
   const [currentStepIndex, setCurrentStepIndex] = useState<number>(0);
   const [totalSteps, setTotalSteps] = useState<number>(0);
   const [extractedItems, setExtractedItems] = useState<any[]>([]);
+  const [outcome, setOutcome] = useState<RunOutcome | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
   // Why the backend refuses this browser, if it does
@@ -105,18 +112,21 @@ export function App() {
     browser_mode: string;
     plan?: any;
   }) => {
-    setActiveGoal(params.goal);
-    setActiveStrategy(params.strategy);
-    setAgentStatus("running");
-    setLogs([{ type: "info", message: `Task submitted: "${params.goal}"` }]);
-    setSteps(params.plan?.steps || []);
-    setCurrentStepIndex(0);
-    setTotalSteps(params.plan?.steps?.length || 0);
-    setCurrentScreenshot(null);
-    setCurrentUrl(null);
-    setPageTitle(null);
-    setExtractedItems([]);
-    setActiveTab("agent");
+    withTransition(() => {
+      setActiveGoal(params.goal);
+      setActiveStrategy(params.strategy);
+      setAgentStatus("running");
+      setOutcome(null);
+      setLogs([{ type: "info", message: "Task sent to the agent." }]);
+      setSteps(params.plan?.steps || []);
+      setCurrentStepIndex(0);
+      setTotalSteps(params.plan?.steps?.length || 0);
+      setCurrentScreenshot(null);
+      setCurrentUrl(null);
+      setPageTitle(null);
+      setExtractedItems([]);
+      setActiveTab("agent");
+    });
 
     try {
       const res = await apiFetch("/api/run", {
@@ -126,8 +136,8 @@ export function App() {
       });
 
       if (!res.ok) {
-        const err = await res.json();
-        throw new Error(err.detail || "Failed to start agent run");
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || "The server did not accept the task.");
       }
 
       const { run_id } = await res.json();
@@ -135,7 +145,8 @@ export function App() {
       connectWebSocket(run_id);
     } catch (err: any) {
       setAgentStatus("error");
-      setLogs((prev) => [...prev, { type: "error", message: `Error starting run: ${err.message}` }]);
+      setOutcome({ status: "failed", message: `The run could not start. ${err.message}` });
+      setLogs((prev) => [...prev, { type: "error", message: `The run could not start. ${err.message}` }]);
     }
   };
 
@@ -148,7 +159,7 @@ export function App() {
     wsRef.current = ws;
 
     ws.onopen = () => {
-      setLogs((prev) => [...prev, { type: "info", message: "Connected to real-time agent stream." }]);
+      setLogs((prev) => [...prev, { type: "info", message: "Connected to the live view." }]);
     };
 
     ws.onmessage = (event) => {
@@ -157,7 +168,7 @@ export function App() {
         const { type, data } = message;
 
         if (type === "status") {
-          setLogs((prev) => [...prev, { type: "info", message: data.message }]);
+          setLogs((prev) => [...prev, { type: "info", message: plainMessage(data.message || "") }]);
         } else if (type === "plan_ready") {
           const recSteps = data.steps || [];
           const total = data.total_steps || recSteps.length || 0;
@@ -165,7 +176,7 @@ export function App() {
           setTotalSteps(total);
           setLogs((prev) => [
             ...prev,
-            { type: "info", message: `Execution plan prepared with ${total} actions.` },
+            { type: "info", message: `Plan ready: ${total} ${total === 1 ? "step" : "steps"}.` },
           ]);
         } else if (type === "step_start") {
           const idx = data.step_index ?? 0;
@@ -187,7 +198,7 @@ export function App() {
           const desc = data.description || `${data.action || ""} ${data.selector || data.value || ""}`.trim();
           setLogs((prev) => [
             ...prev,
-            { type: "step", message: `Step ${idx + 1}/${data.total_steps || "?"}: ${desc}` },
+            { type: "step", message: `Step ${idx + 1}: ${desc}` },
           ]);
         } else if (type === "step_completed") {
           if (data.url) setCurrentUrl(data.url);
@@ -204,11 +215,11 @@ export function App() {
           if (data.error) {
             setLogs((prev) => [
               ...prev,
-              { type: "error", message: `Step ${data.step_index + 1} issue: ${data.error}` },
+              { type: "error", message: `Step ${data.step_index + 1} had a problem: ${data.error}` },
             ]);
           }
         } else if (type === "browser_event") {
-          setLogs((prev) => [...prev, { type: "info", message: data.message }]);
+          setLogs((prev) => [...prev, { type: "info", message: plainMessage(data.message || "") }]);
           if (data.url) setCurrentUrl(data.url);
         } else if (type === "viewport_frame" || type === "viewport_update" || type === "screenshot_stream") {
           if (data.url) setCurrentUrl(data.url);
@@ -252,20 +263,13 @@ export function App() {
             setCurrentScreenshot(`${data.final_screenshot}?t=${Date.now()}`);
           }
 
-          const msg = data.message || (data.status === "success" ? "Goal completed successfully!" : "Execution failed.");
-          if (data.status === "success") {
-            setAgentStatus("completed");
-            setLogs((prev) => [
-              ...prev,
-              { type: "info", message: msg.startsWith("🎉") || msg.startsWith("⚠️") ? msg : `🎉 ${msg}` },
-            ]);
-          } else {
-            setAgentStatus("error");
-            setLogs((prev) => [
-              ...prev,
-              { type: "error", message: msg.startsWith("❌") || msg.startsWith("⚠️") ? msg : `❌ ${msg}` },
-            ]);
-          }
+          const succeeded = data.status === "success";
+          const message = plainMessage(
+            data.message || (succeeded ? "The task is done." : "The run ended before the task was done.")
+          );
+          setAgentStatus(succeeded ? "completed" : "error");
+          setOutcome({ status: data.status, message, answer: data.answer });
+          setLogs((prev) => [...prev, { type: succeeded ? "info" : "error", message }]);
         }
       } catch (err) {
         console.error("Error parsing WS message:", err);
@@ -282,7 +286,8 @@ export function App() {
     try {
       await apiFetch(`/api/stop/${activeRunId}`, { method: "POST" });
       setAgentStatus("idle");
-      setLogs((prev) => [...prev, { type: "info", message: "Agent stopped by user." }]);
+      setOutcome({ status: "cancelled", message: "You stopped this run." });
+      setLogs((prev) => [...prev, { type: "info", message: "You stopped this run." }]);
     } catch (e) {
       console.error(e);
     }
@@ -307,12 +312,12 @@ export function App() {
     setCurrentStepIndex(0);
     setTotalSteps(0);
     setExtractedItems([]);
+    setOutcome(null);
   };
 
   const handleClearRun = async () => {
     const runId = activeRunId;
     resetRunState();
-    setLogs([{ type: "info", message: "Task cleared. Ready for a new task." }]);
     if (wsRef.current) {
       wsRef.current.close();
       wsRef.current = null;
@@ -324,12 +329,12 @@ export function App() {
         console.debug("Could not notify backend of run clear:", e);
       }
     }
-    // Stay in the Agent View showing its fresh empty state
+    // Stay here and show the empty state
     setActiveTab("agent");
   };
 
   return (
-    <div className="app-container min-h-screen bg-[#09090b] text-zinc-100 selection:bg-emerald-500/20 selection:text-emerald-300 transition-colors duration-200">
+    <div className="min-h-dvh">
       <Navbar
         activeTab={activeTab}
         setActiveTab={setActiveTab}
@@ -340,18 +345,22 @@ export function App() {
 
       <UpdateNotification />
 
-      {accessProblem && (
-        <div role="alert" className="mx-auto mt-4 flex max-w-7xl items-center justify-between gap-4 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-300">
-          <span>{accessProblem}</span>
-          {activeTab !== "settings" && (
-            <button className="shrink-0 font-semibold underline" onClick={() => setActiveTab("settings")}>
-              Open Settings
-            </button>
-          )}
+      {accessProblem && activeTab !== "settings" && (
+        <div className="mx-auto max-w-6xl px-4 pt-4 sm:px-6">
+          <Notice
+            tone="warn"
+            action={
+              <Button variant="secondary" size="sm" onClick={() => setActiveTab("settings")}>
+                Open settings
+              </Button>
+            }
+          >
+            {accessProblem}
+          </Notice>
         </div>
       )}
 
-      <main className="pb-16">
+      <main className="pb-28 md:pb-16">
         {activeTab === "home" && (
           <HomeView onStartRun={handleStartRun} config={config} />
         )}
@@ -369,17 +378,14 @@ export function App() {
             currentStepIndex={currentStepIndex}
             totalSteps={totalSteps}
             extractedItems={extractedItems}
+            outcome={outcome}
             onStopRun={handleStopRun}
             onClearRun={handleClearRun}
             onNavigateHome={() => setActiveTab("home")}
             onSendInteraction={handleSendInteraction}
           />
         )}
-        {activeTab === "dashboard" && (
-          <Suspense fallback={<p className="p-6 text-sm opacity-60">Loading charts…</p>}>
-            <DashboardView />
-          </Suspense>
-        )}
+        {activeTab === "dashboard" && <DashboardView />}
         {activeTab === "inspector" && <InspectorView />}
         {activeTab === "settings" && <SettingsView onTokenSaved={() => checkHealth(true)} />}
       </main>

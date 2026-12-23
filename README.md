@@ -20,7 +20,7 @@ Traditional browser automation agents rely on fixed, static prompts that frequen
 
 The system combines:
 1. **A High-Performance FastAPI Backend**: Houses the core agent framework, browser execution engine, telemetry collectors, and WebSocket streaming.
-2. **A Modern React 19 Frontend**: Real-time glassmorphism interface powered by Vite, Tailwind CSS v4, Lucide Icons, and Recharts with live browser screenshot viewport streaming.
+2. **A Modern React 19 Frontend**: A simple interface in light and dark, built with Vite, Tailwind CSS v4 and Lucide icons, that streams the agent's browser live.
 3. **An Intelligent Dual-Tier Model Router**: Intelligently routes tasks between ultra-fast vision models (`FAST`), deep reasoning models (`REASONING`), and deterministic zero-token local actions (`NO_LLM`).
 4. **Unified Plan-then-Execute Engine**: Pre-plans deterministic action sequences with checkpoints for blazing speed. A failed step is retried, and the run stops if a page load or checkpoint step keeps failing.
 5. **Multi-Platform Delivery**: Runs as a local web app, a standalone packaged Windows desktop application (Electron), or a split cloud deployment (Vercel frontend + Render backend).
@@ -105,7 +105,7 @@ The system combines:
                                ▼
 ┌─────────────────────────────────────────────────────────────┐
 │ React 19 Frontend / Desktop UI                              │
-│ Home • Live Viewport • Dashboard • Run Inspector • Settings │
+│  New task • Live run • Compare • History • Settings         │
 └─────────────────────────────────────────────────────────────┘
 ```
 
@@ -173,11 +173,11 @@ Auto/
 │   │   │   ├── DashboardView.tsx    # Strategy comparison charts & performance metrics
 │   │   │   ├── InspectorView.tsx    # Step-by-step run replay, prompt viewer, diagnostics
 │   │   │   └── SettingsView.tsx     # In-app API key manager & provider config
-│   │   ├── components/ui/           # Modular UI components (buttons, cards, badges)
+│   │   ├── components/ui/           # Modular UI components (button, status, dialog)
 │   │   ├── lib/                     # API client, WebSocket manager, theme provider
 │   │   ├── App.tsx                  # Root layout & view navigation
 │   │   └── index.css                # Tailwind CSS v4 styling & theme tokens
-│   ├── package.json                 # Frontend dependencies (React 19, Vite, Lucide, Recharts)
+│   ├── package.json                 # Frontend dependencies (React 19, Vite, Lucide)
 │   └── vite.config.ts               # Vite configuration with API proxy
 │
 ├── desktop/                         # Electron Windows Desktop Wrapper
@@ -330,11 +330,11 @@ The React application features 5 primary views accessible via the navigation hea
 
 | View | Purpose & Functionality |
 | :--- | :--- |
-| **🏠 Home View** | **Mission Control**: Enter your natural-language goal, choose your execution strategy (Plan-then-Execute, Dynamic, Static, Self-Reflective, Failure-Recovery), select the browser visibility mode, and click **Generate Plan** to pre-visualize action steps before launching execution. |
-| **🤖 Agent View** | **Live Execution**: Displays real-time browser screenshot streaming, interactive viewport, live step logs, subtask progression bar, extracted data tables with direct purchase/view links, related topic video suggestions, and instant pause/stop buttons. |
-| **📊 Dashboard View** | **Comparative Analytics**: Visualizes Task Success Rate (TSR), Average Retries, Task Completion Time (s), Token Consumption, and Model Tier distribution across strategies using interactive Radar, Bar, and Area charts. |
-| **🔍 Run Inspector** | **Deep Inspection & Audit**: Browse historical runs, inspect exact raw prompts (system & user prompts), view step-by-step action parameters, inspect verification results, examine self-healing repair amendments, and export traces in JSON/JSONL format. |
-| **⚙️ Settings View** | **In-App Key Management**: View and modify API keys for NVIDIA, Gemini, OpenAI, Claude, SerpAPI, Google CSE, and Bing Search with live status verification, obscured fields, and direct saving without backend restarts. |
+| **New task** | Describe the task in your own words, choose the strategy, model and browser mode, and run it. **Preview plan** shows the steps first. |
+| **Live run** | Watch the agent's browser as it works, with its steps beside it. The answer appears at the top when it is done, followed by the items found on the page. You can stop the run or take control of the browser. |
+| **Compare** | Task success, time, tokens, retries and step accuracy for each strategy, measured from the recorded runs. |
+| **History** | Every recorded run with its steps, what each one did, where the agent changed its approach, and the last page it saw. |
+| **Settings** | The access token for a hosted server, keys for the model and search providers, and app updates in the desktop app. |
 
 ---
 
@@ -435,7 +435,7 @@ To replicate experimental evaluation comparing the strategies:
    - `EXPERIMENT_STRATEGY=self_reflective`
    - `EXPERIMENT_STRATEGY=failure_recovery`
    - `EXPERIMENT_STRATEGY=plan_then_execute`
-4. Open the **📊 Dashboard View** in the UI to inspect automated comparative metrics across Task Success Rate (TSR), Average Retries, Completion Time, and Token Efficiency.
+4. Open **Compare** in the UI to inspect automated comparative metrics across Task Success Rate (TSR), Average Retries, Completion Time, and Token Efficiency.
 5. Export execution logs from `data/experiments.db` or `logs/runs/*.jsonl` for offline statistical analysis.
 
 ---

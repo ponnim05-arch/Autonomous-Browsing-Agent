@@ -1,230 +1,164 @@
 import React, { useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api";
-import { BarChart3, TrendingUp, Clock, Zap, RotateCcw, Award, Layers } from "lucide-react";
-import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid, Legend } from "recharts";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
-import { useTheme } from "@/lib/theme";
 import { dashboardData } from "@/lib/metrics";
+import { STRATEGIES, strategyName } from "@/lib/text";
+import { Button } from "@/components/ui/button";
+
+const order = (id: string) => {
+  const index = STRATEGIES.findIndex((s) => s.id === id);
+  return index === -1 ? STRATEGIES.length : index;
+};
 
 export const DashboardView: React.FC = () => {
-  const { theme } = useTheme();
-  const isLight = theme === "light";
   const [metrics, setMetrics] = useState<any>(null);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    fetchMetrics();
-  }, []);
-
   const fetchMetrics = async () => {
+    setLoading(true);
     try {
-      setLoading(true);
       const res = await apiFetch("/api/metrics");
-      if (res.ok) {
-        const data = await res.json();
-        setMetrics(data);
-      }
+      if (res.ok) setMetrics(await res.json());
     } catch (e) {
-      console.error("Failed to load metrics", e);
+      console.error("Could not load metrics", e);
     } finally {
       setLoading(false);
     }
   };
 
-  const strategies = metrics?.strategy_comparison || [];
-  const { successRate, avgTime, avgTokens, avgRetries, chartData } = dashboardData(metrics);
-  const emptyNote = loading
-    ? "Loading metrics…"
-    : metrics?.overview?.total_runs === undefined
-      ? "Could not load metrics. Check that the backend is running."
-      : "No completed runs to compare yet.";
-  const emptyChart = (
-    <div className="flex h-full items-center justify-center text-sm text-zinc-500">{emptyNote}</div>
-  );
+  useEffect(() => {
+    fetchMetrics();
+  }, []);
+
+  const totalRuns = metrics?.overview?.total_runs;
+  const { successRate, avgTime, avgTokens, avgRetries } = dashboardData(metrics);
+  // A strategy keeps its place however the numbers change
+  const rows = [...(metrics?.strategy_comparison ?? [])].sort((a: any, b: any) => order(a.strategy) - order(b.strategy));
+  const longest = Math.max(1, ...rows.map((r: any) => r.avg_completion_time_sec ?? 0));
 
   return (
-    <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8 space-y-8">
-      {/* Header */}
-      <div>
-        <h2 className="text-2xl font-bold tracking-tight text-white flex items-center gap-2">
-          <BarChart3 className="h-6 w-6 text-emerald-400" />
-          <span>Empirical Telemetry & Strategy Comparison</span>
-        </h2>
-        <p className="text-sm text-zinc-400 mt-1">
-          Benchmarking Autonomous Prompt Engineering strategies across task success rates, latency, and token consumption.
-        </p>
-      </div>
+    <div className="mx-auto max-w-5xl px-4 pt-8 sm:px-6 sm:pt-12">
+      <h1 className="text-2xl font-medium tracking-tight">Compare strategies</h1>
+      <p className="mt-1.5 text-muted">
+        {totalRuns > 0
+          ? `Measured from ${totalRuns} ${totalRuns === 1 ? "run" : "runs"} on this server.`
+          : "How well and how fast each way of prompting the agent works."}
+      </p>
 
-      {/* KPI Overview Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <Card className="glass-card">
-          <CardContent className="p-6">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-zinc-400">Success Rate</span>
-              <Award className="h-4 w-4 text-emerald-400" />
-            </div>
-            <div className="mt-2 text-3xl font-extrabold text-white">
-              {successRate}
-            </div>
-            <p className="mt-1 text-[11px] text-zinc-500">Across all recorded task runs</p>
-          </CardContent>
-        </Card>
+      {rows.length === 0 ? (
+        <div className="mt-10 border-y border-line py-16 text-center">
+          <p className="text-muted">
+            {loading
+              ? "Loading metrics…"
+              : totalRuns === undefined
+                ? "Could not load metrics. Check that the server is running."
+                : "No finished runs yet. Run the same task with two strategies to compare them here."}
+          </p>
+          {!loading && totalRuns === undefined && (
+            <Button variant="secondary" size="sm" className="mt-4" onClick={fetchMetrics}>
+              Try again
+            </Button>
+          )}
+        </div>
+      ) : (
+        <>
+          <dl className="mt-10 grid grid-cols-2 gap-y-8 border-y border-line py-7 sm:grid-cols-4 sm:divide-x sm:divide-line">
+            <Figure label="Tasks completed" value={successRate} />
+            <Figure label="Average time" value={avgTime} />
+            <Figure label="Average tokens" value={avgTokens} />
+            <Figure label="Average retries" value={avgRetries} />
+          </dl>
 
-        <Card className="glass-card">
-          <CardContent className="p-6">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-zinc-400">Avg Execution Time</span>
-              <Clock className="h-4 w-4 text-cyan-400" />
-            </div>
-            <div className="mt-2 text-3xl font-extrabold text-white">
-              {avgTime}
-            </div>
-            <p className="mt-1 text-[11px] text-zinc-500">Wall-clock seconds per run</p>
-          </CardContent>
-        </Card>
+          <div className="mt-12 grid gap-x-16 gap-y-12 md:grid-cols-2">
+            <Bars
+              title="Tasks completed"
+              note="Higher is better"
+              rows={rows.map((r: any) => ({
+                id: r.strategy,
+                value: `${r.task_success_rate}%`,
+                share: r.task_success_rate / 100,
+                runs: r.total_runs,
+              }))}
+            />
+            <Bars
+              title="Average time"
+              note="Shorter is faster"
+              rows={rows.map((r: any) => ({
+                id: r.strategy,
+                value: `${r.avg_completion_time_sec}s`,
+                share: r.avg_completion_time_sec / longest,
+                runs: r.total_runs,
+              }))}
+            />
+          </div>
 
-        <Card className="glass-card">
-          <CardContent className="p-6">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-zinc-400">Avg Token Usage</span>
-              <Zap className="h-4 w-4 text-amber-400" />
-            </div>
-            <div className="mt-2 text-3xl font-extrabold text-white">
-              {avgTokens}
-            </div>
-            <p className="mt-1 text-[11px] text-zinc-500">Tokens consumed per task</p>
-          </CardContent>
-        </Card>
-
-        <Card className="glass-card">
-          <CardContent className="p-6">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-zinc-400">Average Retries</span>
-              <RotateCcw className="h-4 w-4 text-emerald-400" />
-            </div>
-            <div className="mt-2 text-3xl font-extrabold text-white">
-              {avgRetries}
-            </div>
-            <p className="mt-1 text-[11px] text-zinc-500">Repeated attempts per run</p>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Recharts Strategy Comparison Visualizations */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Task Success Rate Chart */}
-        <Card className="glass-card">
-          <CardHeader>
-            <CardTitle className="text-base text-white">Task Success Rate by Strategy (%)</CardTitle>
-            <CardDescription>Higher is better (empirical benchmark results)</CardDescription>
-          </CardHeader>
-          <CardContent className="h-72">
-            {chartData.length === 0 ? (
-              emptyChart
-            ) : (
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={chartData} margin={{ top: 10, right: 10, left: -20, bottom: 20 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke={isLight ? "#e4e4e7" : "#27272a"} />
-                  <XAxis dataKey="name" stroke="#71717a" tick={{ fontSize: 11 }} angle={-15} textAnchor="end" />
-                  <YAxis stroke="#71717a" domain={[0, 100]} />
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: isLight ? "#ffffff" : "#18181b",
-                      borderColor: isLight ? "#e4e4e7" : "#27272a",
-                      borderRadius: "12px",
-                      color: isLight ? "#18181b" : "#ffffff",
-                      boxShadow: isLight ? "0 4px 20px -2px rgba(24, 24, 27, 0.08)" : undefined,
-                    }}
-                    itemStyle={{ color: isLight ? "#3b82f6" : "#10b981" }}
-                  />
-                  <Bar dataKey="successRate" fill={isLight ? "#3b82f6" : "#10b981"} radius={[6, 6, 0, 0]} name="Success Rate %" />
-                </BarChart>
-              </ResponsiveContainer>
-            )}
-          </CardContent>
-        </Card>
-
-        {/* Latency Comparison Chart */}
-        <Card className="glass-card">
-          <CardHeader>
-            <CardTitle className="text-base text-white">Mean Execution Time (Seconds)</CardTitle>
-            <CardDescription>Lower is faster</CardDescription>
-          </CardHeader>
-          <CardContent className="h-72">
-            {chartData.length === 0 ? (
-              emptyChart
-            ) : (
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={chartData} margin={{ top: 10, right: 10, left: -20, bottom: 20 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke={isLight ? "#e4e4e7" : "#27272a"} />
-                  <XAxis dataKey="name" stroke="#71717a" tick={{ fontSize: 11 }} angle={-15} textAnchor="end" />
-                  <YAxis stroke="#71717a" />
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: isLight ? "#ffffff" : "#18181b",
-                      borderColor: isLight ? "#e4e4e7" : "#27272a",
-                      borderRadius: "12px",
-                      color: isLight ? "#18181b" : "#ffffff",
-                      boxShadow: isLight ? "0 4px 20px -2px rgba(24, 24, 27, 0.08)" : undefined,
-                    }}
-                    itemStyle={{ color: "#06b6d4" }}
-                  />
-                  <Bar dataKey="avgTime" fill="#06b6d4" radius={[6, 6, 0, 0]} name="Avg Time (s)" />
-                </BarChart>
-              </ResponsiveContainer>
-            )}
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Strategy Comparison Table */}
-      <Card className="glass-card">
-        <CardHeader>
-          <CardTitle className="text-base text-white flex items-center gap-2">
-            <Layers className="h-4 w-4 text-emerald-400" />
-            <span>Benchmark Comparison Matrix</span>
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-white/10 text-zinc-400 uppercase tracking-wider font-mono">
-                <tr>
-                  <th className="pb-3 pr-4">Strategy</th>
-                  <th className="pb-3 px-4">Runs</th>
-                  <th className="pb-3 px-4">Success Rate</th>
-                  <th className="pb-3 px-4">Avg Retries</th>
-                  <th className="pb-3 px-4">Avg Duration</th>
-                  <th className="pb-3 px-4">Avg Tokens</th>
-                  <th className="pb-3 pl-4">Action Accuracy</th>
+          <h2 className="mt-14 text-lg font-medium">All figures</h2>
+          <div className="mt-3 overflow-x-auto border-y border-line">
+            <table className="w-full min-w-[42rem] text-sm">
+              <thead className="text-muted">
+                <tr className="border-b border-line [&>th]:py-3 [&>th]:pr-6 [&>th]:text-right [&>th]:font-normal">
+                  <th scope="col" className="!text-left">Strategy</th>
+                  <th scope="col">Runs</th>
+                  <th scope="col">Completed</th>
+                  <th scope="col">Time</th>
+                  <th scope="col">Tokens</th>
+                  <th scope="col">Retries</th>
+                  <th scope="col" className="!pr-0">Steps that worked</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-white/5 font-mono">
-                {strategies.length > 0 ? (
-                  strategies.map((row: any, i: number) => (
-                    <tr key={i} className="hover:bg-zinc-800/20 transition-colors">
-                      <td className="py-3 pr-4 font-semibold text-white">{row.strategy}</td>
-                      <td className="py-3 px-4 text-zinc-400">{row.total_runs}</td>
-                      <td className="py-3 px-4">
-                        <span className="text-emerald-400 font-bold">{row.task_success_rate}%</span>
-                      </td>
-                      <td className="py-3 px-4 text-zinc-300">{row.avg_retries}</td>
-                      <td className="py-3 px-4 text-zinc-300">{row.avg_completion_time_sec}s</td>
-                      <td className="py-3 px-4 text-zinc-300">{row.avg_token_usage}</td>
-                      <td className="py-3 pl-4 text-zinc-300">{row.action_accuracy}%</td>
-                    </tr>
-                  ))
-                ) : (
-                  <tr>
-                    <td colSpan={7} className="py-6 text-center text-zinc-500">{emptyNote}</td>
+              <tbody className="divide-y divide-line tabular-nums">
+                {rows.map((r: any) => (
+                  <tr key={r.strategy} className="[&>td]:py-3 [&>td]:pr-6 [&>td]:text-right">
+                    <th scope="row" className="py-3 pr-6 text-left font-medium">{strategyName(r.strategy)}</th>
+                    <td>{r.total_runs}</td>
+                    <td>{r.task_success_rate}%</td>
+                    <td>{r.avg_completion_time_sec}s</td>
+                    <td>{r.avg_token_usage?.toLocaleString("en-US")}</td>
+                    <td>{r.avg_retries}</td>
+                    <td className="!pr-0">{r.action_accuracy}%</td>
                   </tr>
-                )}
+                ))}
               </tbody>
             </table>
           </div>
-        </CardContent>
-      </Card>
+        </>
+      )}
     </div>
   );
 };
+
+const Figure = ({ label, value }: { label: string; value: string }) => (
+  <div className="sm:px-6 sm:first:pl-0">
+    <dt className="text-sm text-muted">{label}</dt>
+    <dd className="mt-1 text-3xl font-medium tracking-tight">{value}</dd>
+  </div>
+);
+
+interface BarRow {
+  id: string;
+  value: string;
+  share: number;
+  runs: number;
+}
+
+/** One measure per strategy. Every bar carries its name and value in text. */
+const Bars = ({ title, note, rows }: { title: string; note: string; rows: BarRow[] }) => (
+  <section>
+    <div className="flex items-baseline justify-between gap-4">
+      <h2 className="text-lg font-medium">{title}</h2>
+      <p className="text-sm text-muted">{note}</p>
+    </div>
+    <ul className="mt-5 space-y-5">
+      {rows.map((row) => (
+        <li key={row.id} title={`${strategyName(row.id)}: ${row.value} over ${row.runs} ${row.runs === 1 ? "run" : "runs"}`}>
+          <div className="flex justify-between gap-4 text-sm">
+            <span>{strategyName(row.id)}</span>
+            <span className="font-medium tabular-nums">{row.value}</span>
+          </div>
+          <div className="mt-2 h-2.5 rounded-r bg-raised">
+            <div className="h-full rounded-r bg-bar" style={{ width: `${Math.min(100, Math.max(0, row.share * 100))}%` }} />
+          </div>
+        </li>
+      ))}
+    </ul>
+  </section>
+);

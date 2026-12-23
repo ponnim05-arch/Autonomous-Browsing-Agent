@@ -8,6 +8,8 @@
 - `.../modules/unified_planner.py`, `search_intelligence.py`: the plan and its fallback.
 - `.../modules/answerer.py`: reads the final page and answers the user's question.
 - `frontend/src/App.tsx`: websocket events to UI state.
+- `frontend/src/index.css`: every colour, for both themes. Use the names (`bg-surface`,
+  `text-muted`), not fixed colours. `lib/text.ts`: wording for statuses and strategies.
 
 For callers and impact of a change, build a code graph (package `graphifyy`):
 `graphify update .`, then `graphify affected <name>` or `graphify query "<question>"`.

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { dashboardData, runStats } from "./metrics";
 
-const NO_DATA = { successRate: "—", avgTime: "—", avgTokens: "—", avgRetries: "—", chartData: [] };
+const NO_DATA = { successRate: "—", avgTime: "—", avgTokens: "—", avgRetries: "—" };
 
 describe("dashboardData", () => {
   it("shows no numbers before metrics have loaded", () => {
@@ -23,17 +23,19 @@ describe("dashboardData", () => {
   it("shows recorded values, including a real zero", () => {
     const data = dashboardData({
       overview: { total_runs: 2, overall_success_rate: 0, avg_completion_time_sec: 12.5, avg_tokens: 300, avg_retries: 0.5 },
-      strategy_comparison: [
-        { strategy: "failure_recovery", task_success_rate: 0, avg_completion_time_sec: 12.5, avg_token_usage: 300, avg_retries: 0.5 },
-      ],
     });
     expect(data).toEqual({
       successRate: "0%",
       avgTime: "12.5s",
       avgTokens: "300",
       avgRetries: "0.5",
-      chartData: [{ name: "failure-recovery", successRate: 0, avgTime: 12.5, avgTokens: 300, retries: 0.5 }],
     });
+  });
+});
+
+describe("large figures", () => {
+  it("are grouped so they can be read", () => {
+    expect(runStats({ avg_token_usage: 5170 }).tokens).toBe("5,170");
   });
 });
 

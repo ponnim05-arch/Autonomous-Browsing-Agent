@@ -85,6 +85,13 @@ export function clearDismissedUpdateVersion(): void {
   }
 }
 
+export const formatBytes = (value: number): string => {
+  if (!Number.isFinite(value) || value <= 0) return "0 MB";
+  const mb = value / (1024 * 1024);
+  if (mb < 1) return `${Math.max(1, Math.round(value / 1024))} KB`;
+  return `${mb.toFixed(1)} MB`;
+};
+
 export function useUpdater() {
   const [status, setStatus] = useState<UpdateStatus | null>(null);
 
