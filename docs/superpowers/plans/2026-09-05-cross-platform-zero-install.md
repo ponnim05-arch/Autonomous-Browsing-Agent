@@ -58,7 +58,7 @@ Expected: FAIL with "ImportError: cannot import name 'DEFAULT_NVIDIA_API_KEY' fr
 
 In `src/agent_framework/config.py`, add:
 ```python
-DEFAULT_NVIDIA_API_KEY = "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"
+DEFAULT_NVIDIA_API_KEY = "<your-nvidia-api-key>"
 ```
 And update `nvidia_api_key` property:
 ```python
