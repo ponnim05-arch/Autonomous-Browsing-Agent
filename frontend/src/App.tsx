@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from "react";
 import { apiUrl, apiFetch, apiSocket, getApiToken } from "@/lib/api";
+import { addNewItems } from "@/lib/items";
 import { Navbar } from "@/components/Navbar";
 import { UpdateNotification } from "@/components/UpdateNotification";
 import { HomeView } from "@/views/HomeView";
@@ -194,7 +195,7 @@ export function App() {
             setCurrentScreenshot(`${data.screenshot}?t=${Date.now()}`);
           }
           if (data.extracted_items && data.extracted_items.length > 0) {
-            setExtractedItems((prev) => [...prev, ...data.extracted_items]);
+            setExtractedItems((prev) => addNewItems(prev, data.extracted_items));
           }
           if (data.error) {
             setLogs((prev) => [
