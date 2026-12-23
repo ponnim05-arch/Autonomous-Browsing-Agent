@@ -84,3 +84,12 @@ def test_maintains_escalation_history(selector, sub_task):
         escalation_history=history,
     )
     assert ctx.escalation_history == ["dynamic", "self_reflective", "failure_recovery"]
+
+
+@pytest.mark.parametrize("retry_count", [1, 2, 3])
+def test_static_baseline_never_switches_strategy(sub_task, retry_count):
+    """The control condition keeps its prompt however often it fails."""
+    selector = StrategySelector(AgentConfig(experiment_strategy="static", auto_escalate_on_retry=True))
+    failed = VerificationResult(status="failure", reason="nope", confidence_score=0.9)
+    ctx = selector.select(sub_task, retry_count=retry_count, last_verification=failed)
+    assert ctx.strategy_id == "static"
