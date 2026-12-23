@@ -1,45 +1,33 @@
 import * as React from "react";
 import { cn } from "@/lib/utils";
 
-export interface ButtonProps
-  extends React.ButtonHTMLAttributes<HTMLButtonElement> {
-  variant?: "default" | "destructive" | "outline" | "secondary" | "ghost" | "link" | "emerald";
-  size?: "default" | "sm" | "lg" | "icon";
+export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
+  variant?: "primary" | "secondary" | "ghost" | "danger";
+  size?: "md" | "sm" | "icon";
 }
 
-const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
-  ({ className, variant = "default", size = "default", ...props }, ref) => {
-    return (
-      <button
-        className={cn(
-          "inline-flex items-center justify-center whitespace-nowrap rounded-xl text-sm font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 disabled:pointer-events-none disabled:opacity-50 active:scale-[0.98]",
-          {
-            "bg-emerald-500 text-zinc-950 shadow hover:bg-emerald-400 font-semibold":
-              variant === "default" || variant === "emerald",
-            "bg-red-500/90 text-white shadow-sm hover:bg-red-500":
-              variant === "destructive",
-            "border border-white/10 bg-zinc-900/50 hover:bg-zinc-800 hover:text-white":
-              variant === "outline",
-            "bg-zinc-800 text-zinc-100 shadow-sm hover:bg-zinc-700":
-              variant === "secondary",
-            "hover:bg-zinc-800 hover:text-zinc-50": variant === "ghost",
-            "text-emerald-400 underline-offset-4 hover:underline":
-              variant === "link",
-          },
-          {
-            "h-10 px-4 py-2": size === "default",
-            "h-8 rounded-lg px-3 text-xs": size === "sm",
-            "h-12 rounded-xl px-8 text-base": size === "lg",
-            "h-9 w-9 p-0": size === "icon",
-          },
-          className
-        )}
-        ref={ref}
-        {...props}
-      />
-    );
-  }
+export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
+  ({ className, variant = "primary", size = "md", type = "button", ...props }, ref) => (
+    <button
+      ref={ref}
+      type={type}
+      className={cn(
+        "inline-flex shrink-0 items-center justify-center gap-2 rounded-[10px] font-medium whitespace-nowrap transition-colors duration-150 disabled:pointer-events-none disabled:opacity-45",
+        {
+          "bg-ink text-canvas hover:bg-ink/85": variant === "primary",
+          "border border-line-strong hover:bg-raised": variant === "secondary",
+          "text-muted hover:bg-raised hover:text-ink": variant === "ghost",
+          "border border-bad/40 text-bad hover:bg-bad/10": variant === "danger",
+        },
+        {
+          "h-10 px-4 text-sm": size === "md",
+          "h-9 px-3 text-sm": size === "sm",
+          "size-9": size === "icon",
+        },
+        className
+      )}
+      {...props}
+    />
+  )
 );
 Button.displayName = "Button";
-
-export { Button };
