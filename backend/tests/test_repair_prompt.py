@@ -18,7 +18,12 @@ def _context(strategy_id, repair_notes):
     )
 
 
-@pytest.mark.parametrize("strategy_id", ["static", "dynamic", "self_reflective", "failure_recovery"])
+def test_static_baseline_prompt_never_changes_on_retry():
+    generate = PromptGenerator().generate
+    assert generate(_context("static", CORRECTION)) == generate(_context("static", None))
+
+
+@pytest.mark.parametrize("strategy_id", ["dynamic", "self_reflective", "failure_recovery"])
 def test_retry_prompt_contains_the_repair_correction(strategy_id):
     prompt = PromptGenerator().generate(_context(strategy_id, CORRECTION))
     assert CORRECTION in prompt

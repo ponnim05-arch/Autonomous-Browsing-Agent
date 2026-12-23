@@ -61,7 +61,7 @@ class PromptGenerator:
         # Inject repair amendment if present
         if repair:
             base_prompt = self._inject_repair(base_prompt, repair)
-        elif context.repair_notes:
+        elif context.repair_notes and strategy_id != "static":
             base_prompt += (
                 f"\n\n--- REPAIR INSTRUCTION (Attempt {context.strategy.retry_count}) ---\n"
                 f"The previous attempt failed. Corrective instruction: {context.repair_notes}\n"

@@ -251,7 +251,7 @@ export function App() {
             setAgentStatus("error");
             setLogs((prev) => [
               ...prev,
-              { type: "error", message: msg.startsWith("❌") ? msg : `❌ ${msg}` },
+              { type: "error", message: msg.startsWith("❌") || msg.startsWith("⚠️") ? msg : `❌ ${msg}` },
             ]);
           }
         }

@@ -1396,7 +1396,7 @@ def _verify_goal_heuristic(goal: str, final_url: str | None, final_title: str | 
         return True, f"All {total_steps} actions completed successfully. Final page: {final_title or final_url}"
 
     if steps_succeeded > 0:
-        return True, f"{steps_succeeded} of {total_steps} actions completed. Some steps had issues but goal may be partially achieved."
+        return False, f"Only {steps_succeeded} of {total_steps} actions completed, so the goal is not confirmed."
 
     return False, "No actions completed successfully."
 
@@ -1485,6 +1485,7 @@ async def _execute_agentic_run(
                 retry_count = 0
                 amendment = None
                 sub_done = False
+                step_error = None  # stays set if this sub-task never succeeds
 
                 while retry_count <= config.max_retries_per_subtask and not sub_done:
                     if retry_count:
@@ -1530,7 +1531,7 @@ async def _execute_agentic_run(
                         )
                     except Exception as sel_err:
                         logger.error(f"[Run {run_id}] Action selection failed: {sel_err}", exc_info=True)
-                        failed_steps.append({"step_index": st_idx, "action": sub_task.type, "error": str(sel_err)})
+                        step_error = {"step_index": st_idx, "action": sub_task.type, "error": str(sel_err)}
                         break
 
                     # ── M5: Execute action in browser ────────────────────
@@ -1602,28 +1603,32 @@ async def _execute_agentic_run(
                     if step_success:
                         steps_succeeded += 1
                         sub_done = True
+                        step_error = None
                     else:
                         # ── M9: Repair engine on failure ─────────────────────
-                        failed_steps.append({"step_index": st_idx, "action": action.action, "error": act_err or verification.reason})
+                        step_error = {"step_index": st_idx, "action": action.action, "error": act_err or verification.reason}
                         try:
-                            amendment, rtokens = await repair_engine.repair(RepairInput(
-                                original_goal=goal,
-                                failed_action=action,
-                                failure_reason=act_err or verification.reason,
-                                current_page_state=prev_page,
-                                attempt_number=retry_count + 1,
-                            ))
-                            try:
-                                await exp_logger.log_repair(
-                                    run_id=run_id,
-                                    step_index=st_idx,
+                            amendment = None
+                            if strategy_tag != "static":  # the baseline retries unchanged
+                                amendment, _ = await repair_engine.repair(RepairInput(
+                                    original_goal=goal,
+                                    failed_action=action,
                                     failure_reason=act_err or verification.reason,
-                                    original_prompt=sub_task.goal,
-                                    amendment=amendment,
-                                    repaired_prompt=amendment.corrective_instruction,
-                                )
-                            except Exception:
-                                pass
+                                    current_page_state=prev_page,
+                                    attempt_number=retry_count + 1,
+                                ))
+                            if amendment:
+                                try:
+                                    await exp_logger.log_repair(
+                                        run_id=run_id,
+                                        step_index=st_idx,
+                                        failure_reason=act_err or verification.reason,
+                                        original_prompt=sub_task.goal,
+                                        amendment=amendment,
+                                        repaired_prompt=amendment.corrective_instruction,
+                                    )
+                                except Exception:
+                                    pass
                         except Exception as rep_err:
                             logger.warning(f"[Run {run_id}] Repair engine error: {rep_err}")
                             amendment = None
@@ -1647,6 +1652,8 @@ async def _execute_agentic_run(
                     history.append(action)
                     step_counter += 1
 
+                if step_error:
+                    failed_steps.append(step_error)
                 await asyncio.sleep(0.15)
 
             # ── Goal verification ────────────────────────────────────────
@@ -1665,7 +1672,7 @@ async def _execute_agentic_run(
                 run_status = "success"
                 run_message = f"🎉 {verification_message}"
             elif steps_succeeded > 0:
-                run_status = "success"
+                run_status = "partial"
                 run_message = f"⚠️ {verification_message}"
             else:
                 run_status = "failed"
@@ -2337,7 +2344,7 @@ async def execute_agent_run(
                 run_status = "success"
                 run_message = f"🎉 {verification_message}"
             elif steps_succeeded > 0 and not halted:
-                run_status = "success"
+                run_status = "partial"
                 run_message = f"⚠️ {verification_message}"
             else:
                 run_status = "failed"
