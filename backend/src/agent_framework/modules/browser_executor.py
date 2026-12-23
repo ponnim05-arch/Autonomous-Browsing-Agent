@@ -2846,13 +2846,14 @@ Output ONLY valid JSON:
         }
 
     async def _save_screenshot(self, run_id: str, step_index: int) -> str | None:
-        """Save a screenshot to logs/runs/{run_id}/step_{n}.png."""
+        """Save a screenshot to logs/runs/{run_id}/step_{n}.jpg."""
         if not self._page or self._page.is_closed():
             return None
         run_dir = Path(self.config.log_dir) / run_id
         run_dir.mkdir(parents=True, exist_ok=True)
-        path = str(run_dir / f"step_{step_index:03d}.png")
-        await self._page.screenshot(path=path, full_page=False)
+        # JPEG: a fifth of the size of PNG, and it is sent to the app every step
+        path = str(run_dir / f"step_{step_index:03d}.jpg")
+        await self._page.screenshot(path=path, full_page=False, type="jpeg", quality=70)
         logger.debug(f"[M5] Screenshot saved: {path}")
         return path
 

@@ -816,13 +816,13 @@ async def get_run_details(run_id: str):
         latest_screenshot_base64 = None
         run_dir = RUNS_DIR / run_id
         if run_dir.exists():
-            pngs = sorted(run_dir.glob("step_*.png"))
+            pngs = sorted(run_dir.glob("step_*.jpg"))
             if pngs:
                 latest = pngs[-1]
                 latest_screenshot_url = f"/screenshots/{latest.relative_to(RUNS_DIR).as_posix()}"
                 try:
                     with open(latest, "rb") as f:
-                        latest_screenshot_base64 = f"data:image/png;base64,{base64.b64encode(f.read()).decode('utf-8')}"
+                        latest_screenshot_base64 = f"data:image/jpeg;base64,{base64.b64encode(f.read()).decode('utf-8')}"
                 except Exception:
                     pass
 
@@ -864,7 +864,7 @@ async def get_latest_screenshot(run_id: str):
     run_dir = RUNS_DIR / run_id
     if not run_dir.exists():
         raise HTTPException(status_code=404, detail="Run directory not found")
-    pngs = sorted(run_dir.glob("step_*.png"))
+    pngs = sorted(run_dir.glob("step_*.jpg"))
     if not pngs:
         raise HTTPException(status_code=404, detail="No screenshots found for this run")
     latest = pngs[-1]
@@ -872,7 +872,7 @@ async def get_latest_screenshot(run_id: str):
     b64 = None
     try:
         with open(latest, "rb") as f:
-            b64 = f"data:image/png;base64,{base64.b64encode(f.read()).decode('utf-8')}"
+            b64 = f"data:image/jpeg;base64,{base64.b64encode(f.read()).decode('utf-8')}"
     except Exception:
         pass
     return {
@@ -1357,7 +1357,7 @@ async def _encode_screenshot(page_state, run_id: str) -> tuple:
         try:
             with open(p, "rb") as img_file:
                 b64 = base64.b64encode(img_file.read()).decode("utf-8")
-                screenshot_base64 = f"data:image/png;base64,{b64}"
+                screenshot_base64 = f"data:image/jpeg;base64,{b64}"
         except Exception as b64_err:
             logger.warning(f"Error encoding base64 screenshot: {b64_err}")
     return screenshot_rel, screenshot_base64
