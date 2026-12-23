@@ -121,6 +121,24 @@ _NAV_VERBS = r"(?:open|go\s+to|goto|navigate\s+to|visit|launch|start|browse)\b"
 _SEARCH_VERBS = r"(?:search|look\s+up|find|show\s+me|get\s+me)\b"
 
 # Stripping patterns for pure web-search queries (removed navigation/destination wording)
+# Verbs that are a command wherever they appear.
+_PLAIN_VERBS = (
+    r"create|write|generate|compose|produce|summarize|summarise|translate|explain|"
+    r"add\s+to\s+cart"
+)
+# Verbs that are just as often nouns ("the first book", "source code"): these
+# only count where a command starts.
+_NOUNLIKE_VERBS = (
+    r"make|build|develop|design|code|draft|edit|upload|download|send|reply|submit|"
+    r"fill|sign\s*up|log\s*in|login|book|buy"
+)
+_COMMAND_START = r"(?:^\W*|[.,;:!?]\s+|\b(?:and|then|to|please|also|now|you|me|just)\s+)"
+_INTERACTION_VERB = re.compile(
+    rf"(?:\b(?=(?:{_PLAIN_VERBS})\b)|{_COMMAND_START})"
+    rf"(?P<verb>{_PLAIN_VERBS}|(?:{_NOUNLIKE_VERBS}))\b(?!\.\w)",
+    re.IGNORECASE,
+)
+
 _WEB_QUERY_STRIP = [
     r"^\s*(?:please\s+)?(?:search\s+(?:for\s+)?|look\s+up\s+|find\s+(?:me\s+)?|show\s+me\s+|get\s+me\s+)",
     r"\b(?:on|in|from|using|via|with)\s+(?:google|bing|duckduckgo|ddg|yahoo)\b",
@@ -257,20 +275,14 @@ class SearchIntelligence:
         self, text: str, dest_name: str, has_website_search: bool
     ) -> Optional[dict]:
         no_dest = not dest_name
-        m = re.search(
-            r"\b(create|write|make|generate|build|develop|design|code|draft|compose|"
-            r"produce|summarize|summarise|translate|explain|edit|upload|download|send|"
-            r"reply|submit|fill|sign\s*up|log\s*in|login|book|buy|add\s+to\s+cart)\b",
-            text,
-            re.IGNORECASE,
-        )
+        m = _INTERACTION_VERB.search(text)
         if not m:
             return None
-        if no_dest and m.group(1).lower() not in ("download", "upload"):
+        if no_dest and m.group("verb").lower() not in ("download", "upload"):
             return None
 
-        verb = m.group(1).lower()
-        tail_pos = m.start()
+        verb = m.group("verb").lower()
+        tail_pos = m.start("verb")
         prompt = text[tail_pos:].strip(" .?!") or text.strip()
 
         intents = ["WEBSITE_INTERACTION"]

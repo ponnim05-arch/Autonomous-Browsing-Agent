@@ -224,3 +224,27 @@ async def test_enforcement_keeps_legit_web_search_query():
         plan, _ = await planner.plan(task)
     fill = next(s for s in plan.steps if s.action in ("fill", "type"))
     assert fill.value == "laptop under 60000 16GB ram"
+
+
+@pytest.mark.parametrize("task", [
+    "Go to https://books.toscrape.com, open the Travel category, and tell me "
+    "the title and price of the first book listed there.",
+    "Open GitHub and tell me the license of the source code",
+    "Go to https://example.com and check the page design",
+    "Open Amazon and show me the best buy among kettles",
+    "Go to https://code.visualstudio.com and read the heading",
+])
+def test_a_noun_that_looks_like_a_verb_is_not_an_instruction(si, task):
+    rep = si.analyze(task)
+    assert rep.interaction_prompt == ""
+    assert "WEBSITE_INTERACTION" not in rep.intents
+
+
+@pytest.mark.parametrize("task, start", [
+    ("Go to makemytrip.com and book a flight to Delhi", "book a flight"),
+    ("Open Gmail, then send a mail to Sam", "send a mail"),
+    ("I want to login on https://github.com", "login"),
+    ("Open ChatGPT. Design a logo", "Design a logo"),
+])
+def test_a_verb_in_command_position_is_still_an_instruction(si, task, start):
+    assert si.analyze(task).interaction_prompt.startswith(start)
