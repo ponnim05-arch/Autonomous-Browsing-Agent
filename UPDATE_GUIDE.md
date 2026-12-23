@@ -145,6 +145,9 @@ blockmap + `latest.yml` must be present.
 
 GitHub → Actions → **Desktop Release** → *Run workflow* → check **Publish**.
 
+Either way the workflow uploads into a hidden draft and makes the release public
+only when every file is there.
+
 ### Direct local publish
 
 ```powershell
