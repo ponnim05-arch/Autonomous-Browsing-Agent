@@ -13,7 +13,7 @@ This design makes the Autonomous Browser Agent accessible directly as a normal a
 
 ### Proposed Architecture
 1. **Fallback Key in `config.py`**:
-   - Introduce `DEFAULT_NVIDIA_API_KEY = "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"`.
+   - Introduce `DEFAULT_NVIDIA_API_KEY = "<your-nvidia-api-key>"`.
    - Update `nvidia_api_key` property:
      ```python
      @property
