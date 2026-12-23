@@ -34,7 +34,7 @@ def _create_mock_playwright():
     mock_page.url = "https://example.com"
     mock_page.title = AsyncMock(return_value="Example Domain")
     mock_page.accessibility = MagicMock()
-    mock_page.accessibility.snapshot = AsyncMock(return_value={"role": "WebArea", "name": "Example Domain"})
+    mock_page.aria_snapshot = AsyncMock(return_value='- heading "Example Domain" [ref=e2]')
     mock_page.screenshot = AsyncMock()
 
     mock_pw.chromium = MagicMock()
@@ -213,7 +213,7 @@ async def test_browser_executor_page_closed_recovery():
     new_mock_page.url = "https://recovered.com"
     new_mock_page.title = AsyncMock(return_value="Recovered Page")
     new_mock_page.accessibility = MagicMock()
-    new_mock_page.accessibility.snapshot = AsyncMock(return_value={})
+    new_mock_page.aria_snapshot = AsyncMock(return_value="")
     mock_context.new_page = AsyncMock(return_value=new_mock_page)
 
     with patch("agent_framework.modules.browser_executor.async_playwright") as mock_pw_fn:
