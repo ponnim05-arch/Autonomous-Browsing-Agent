@@ -40,6 +40,8 @@ export function App() {
   const [outcome, setOutcome] = useState<RunOutcome | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
+  // True once the current run has ended, so a closed connection is expected
+  const runOverRef = useRef(true);
   // Why the backend refuses this browser, if it does
   const [accessProblem, setAccessProblem] = useState<string | null>(null);
 
@@ -142,6 +144,7 @@ export function App() {
 
       const { run_id } = await res.json();
       setActiveRunId(run_id);
+      runOverRef.current = false;
       connectWebSocket(run_id);
     } catch (err: any) {
       setAgentStatus("error");
@@ -150,7 +153,7 @@ export function App() {
     }
   };
 
-  const connectWebSocket = (runId: string) => {
+  const connectWebSocket = (runId: string, reconnecting = false) => {
     if (wsRef.current) {
       wsRef.current.close();
     }
@@ -231,7 +234,14 @@ export function App() {
           } else if (data.screenshot) {
             setCurrentScreenshot(`${data.screenshot}?t=${Date.now()}`);
           }
+        } else if (type === "run_cleared" && data.lost) {
+          runOverRef.current = true;
+          const message = "The server restarted during this task, so the task was lost. Run it again.";
+          setAgentStatus("error");
+          setOutcome({ status: "failed", message });
+          setLogs((prev) => [...prev, { type: "error", message }]);
         } else if (type === "run_cleared") {
+          runOverRef.current = true;
           resetRunState();
           if (wsRef.current) {
             wsRef.current.close();
@@ -248,6 +258,7 @@ export function App() {
             );
           }
         } else if (type === "run_finished") {
+          runOverRef.current = true;
           if (data.total_steps) {
             setTotalSteps(data.total_steps);
             setCurrentStepIndex(data.total_steps);
@@ -277,7 +288,14 @@ export function App() {
     };
 
     ws.onclose = () => {
-      // Stream finished or closed
+      // Replaced, cleared, or nothing left to wait for
+      if (wsRef.current !== ws || runOverRef.current) return;
+      if (!reconnecting) {
+        setLogs((prev) => [...prev, { type: "error", message: "Lost the connection to the server. Reconnecting." }]);
+      }
+      setTimeout(() => {
+        if (wsRef.current === ws && !runOverRef.current) connectWebSocket(runId, true);
+      }, 3000);
     };
   };
 
@@ -285,6 +303,7 @@ export function App() {
     if (!activeRunId) return;
     try {
       await apiFetch(`/api/stop/${activeRunId}`, { method: "POST" });
+      runOverRef.current = true;
       setAgentStatus("idle");
       setOutcome({ status: "cancelled", message: "You stopped this run." });
       setLogs((prev) => [...prev, { type: "info", message: "You stopped this run." }]);

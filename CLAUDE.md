@@ -33,3 +33,6 @@ For callers and impact of a change, build a code graph (package `graphifyy`):
   use `wait_ms(...)`, not its own timeout. A timeout of 0 means no limit.
 - Decomposer `verify` sub-tasks are not executed: a browser can only wait for them.
 - Screenshots are JPEG and are sent to the app after every step.
+- The live server has 512 MB and 0.15 CPU. YouTube alone needs 380 to 650 MB, and no
+  Chromium flag changes that. `_guard_memory` in `server.py` stops such a run. Avoid
+  heavy imports (pandas took 40 MB, and seconds to load on that CPU).

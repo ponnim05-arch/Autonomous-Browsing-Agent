@@ -379,7 +379,8 @@ The repository is pre-configured for zero-friction split cloud deployment:
    - Set the environment variable `VITE_API_BASE_URL` to your live backend URL (e.g., `https://browser-agent-api.onrender.com`).
 2. **Backend (Render / Railway / Cloud Run)**:
    - Create a Web Service using the included `render.yaml` blueprint with Root Directory set to `backend`.
-   - The startup script `backend/start.sh` automatically installs headless Chromium dependencies (`playwright install chromium --with-deps`) and boots Uvicorn.
+   - The startup script `backend/start.sh` automatically installs headless Chromium and boots Uvicorn.
+   - **Memory:** 512 MB is enough for simple sites only. YouTube and other heavy sites need 2 GB. Shortly before the memory is full, the run is stopped with a message, so that the server stays up. The limit is read from the container; set `MEMORY_LIMIT_MB` if the startup log says `[Memory] Limit: none found`.
    - Configure `NVIDIA_API_KEY` and set `CORS_ORIGINS=https://<your-project>.vercel.app`.
    - Set `API_TOKEN` (the blueprint generates one) and enter it in the web app's **Settings**. See Access Control below.
 

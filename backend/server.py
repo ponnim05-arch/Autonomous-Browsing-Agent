@@ -54,6 +54,7 @@ if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
 from agent_framework.config import AgentConfig, IS_SERVER, default_config
+from agent_framework.utils import memory
 from agent_framework.utils.access_control import AccessControl, is_hosted
 from agent_framework.models import (
     ActionObject,
@@ -150,6 +151,8 @@ class ConnectionManager:
         self.run_states: Dict[str, Dict[str, Any]] = {}
         # How the latest runs ended, for a page that connects after the end
         self.run_outcomes: Dict[str, Dict[str, Any]] = {}
+        # Why the server itself stopped a run. It wins over the errors that causes.
+        self.stop_reasons: Dict[str, str] = {}
 
     async def connect(self, run_id: str, websocket: WebSocket):
         await websocket.accept()
@@ -208,6 +211,8 @@ class ConnectionManager:
 
     async def broadcast(self, run_id: str, event_type: str, data: Dict[str, Any]):
         if event_type == "run_finished":
+            if run_id in self.stop_reasons:
+                data = {**data, "status": "failed", "message": self.stop_reasons[run_id]}
             self.run_outcomes[run_id] = data
             # Each may hold a screenshot, so keep only a few
             while len(self.run_outcomes) > 5:
@@ -297,6 +302,8 @@ async def _close_browser_sessions() -> None:
 async def _session_startup_cleanup():
     """Startup safety check: fresh session, stale runs cancelled, no orphan browsers."""
     _begin_session()
+    limit = memory.limit_bytes()
+    logger.info(f"[Memory] Limit: {f'{limit // 2**20} MB' if limit else 'none found'}, in use: {(memory.used_bytes() or 0) // 2**20} MB")
     cancelled = await _mark_stale_runs_cancelled()
     if cancelled:
         logger.info(f"[Session] Marked {cancelled} stale run(s) as cancelled from previous sessions.")
@@ -753,6 +760,35 @@ async def generate_plan(req: PlanRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+_background_tasks: set = set()
+MEMORY_CHECK_SECONDS = 1
+MEMORY_MESSAGE = (
+    "This website needs more memory than the server has, so the run was stopped. "
+    "Heavy sites such as YouTube need a server with 2 GB of memory, or the app running on your own computer."
+)
+PAGE_CRASH_MESSAGE = "The website crashed the agent's browser, most likely because the server ran out of memory."
+
+
+async def _guard_memory(run_id: str) -> None:
+    """Stop a run whose page is too big, before it takes the whole server down."""
+    nearly_full = 0
+    while run_id in ws_manager.run_cancel_events:
+        # Two readings in a row, so that a short peak does not end a run
+        nearly_full = nearly_full + 1 if memory.is_nearly_full() else 0
+        crashed = getattr(ws_manager.active_browsers.get(run_id), "page_crashed", False)
+        if nearly_full >= 2 or crashed:
+            reason = MEMORY_MESSAGE if nearly_full >= 2 else PAGE_CRASH_MESSAGE
+            logger.warning(f"[Memory] Stopping run {run_id}: {reason}")
+            ws_manager.stop_reasons[run_id] = reason
+            ws_manager.run_cancel_events[run_id].set()
+            try:
+                await asyncio.wait_for(_close_browser_sessions(), 10)
+            except asyncio.TimeoutError:
+                memory.kill_own_browsers()
+            return
+        await asyncio.sleep(MEMORY_CHECK_SECONDS)
+
+
 @app.post("/api/run")
 async def start_run(req: RunRequest):
     cfg = AgentConfig(
@@ -792,6 +828,9 @@ async def start_run(req: RunRequest):
             cancel_event=cancel_event,
         )
     )
+    guard = asyncio.create_task(_guard_memory(run_id))
+    _background_tasks.add(guard)  # asyncio itself keeps no hold on it
+    guard.add_done_callback(_background_tasks.discard)
 
     return {"run_id": run_id, "status": "started"}
 
@@ -805,22 +844,11 @@ async def stop_run(run_id: str):
     return {"status": "not_running"}
 
 
-def sanitize_records(df) -> List[Dict[str, Any]]:
-    """Converts a pandas DataFrame to JSON-compliant records with no NaNs."""
-    if df is None or df.empty:
-        return []
-    import numpy as np
-    sanitized_df = df.replace({np.nan: None})
-    records = sanitized_df.to_dict(orient="records")
-    return records
-
-
 @app.get("/api/runs")
 async def get_runs(limit: int = 50):
     evaluator = Evaluator(default_config)
     try:
-        df = await evaluator.get_run_history(limit=limit)
-        return sanitize_records(df)
+        return await evaluator.get_run_history(limit=limit)
     except Exception as e:
         logger.error(f"Error fetching runs: {e}")
         return []
@@ -831,8 +859,8 @@ async def get_run_details(run_id: str):
     evaluator = Evaluator(default_config)
     try:
         summary = await evaluator.compute_metrics(run_id)
-        steps_df = await evaluator.get_run_steps(run_id)
-        repairs_df = await evaluator.get_run_repairs(run_id)
+        steps = await evaluator.get_run_steps(run_id)
+        repairs = await evaluator.get_run_repairs(run_id)
 
         # Look for latest screenshot on disk
         latest_screenshot_url = None
@@ -852,26 +880,24 @@ async def get_run_details(run_id: str):
         # Extract final URL & title from steps if available
         final_url = None
         final_title = None
-        if steps_df is not None and not steps_df.empty:
-            for idx in range(len(steps_df) - 1, -1, -1):
-                row = steps_df.iloc[idx]
-                snap_str = row.get("page_state_snapshot")
-                if snap_str:
-                    try:
-                        snap_obj = json.loads(snap_str)
-                        if snap_obj.get("url") and not final_url:
-                            final_url = snap_obj.get("url")
-                        if snap_obj.get("title") and not final_title:
-                            final_title = snap_obj.get("title")
-                        if final_url and final_title:
-                            break
-                    except Exception:
-                        pass
+        for row in reversed(steps):
+            snap_str = row.get("page_state_snapshot")
+            if snap_str:
+                try:
+                    snap_obj = json.loads(snap_str)
+                    if snap_obj.get("url") and not final_url:
+                        final_url = snap_obj.get("url")
+                    if snap_obj.get("title") and not final_title:
+                        final_title = snap_obj.get("title")
+                    if final_url and final_title:
+                        break
+                except Exception:
+                    pass
 
         return {
             "summary": summary.model_dump(),
-            "steps": sanitize_records(steps_df),
-            "repairs": sanitize_records(repairs_df),
+            "steps": steps,
+            "repairs": repairs,
             "latest_screenshot": latest_screenshot_url,
             "latest_screenshot_base64": latest_screenshot_base64,
             "final_url": final_url,
@@ -1295,40 +1321,29 @@ async def get_related_videos(query: str = ""):
 async def get_metrics():
     evaluator = Evaluator(default_config)
     try:
-        strategy_df = await evaluator.compare_strategies()
-        history_df = await evaluator.get_run_history(limit=1_000_000)
-        recent_df = history_df.head(100)
+        strategies = await evaluator.compare_strategies()
+        history = await evaluator.get_run_history(limit=1_000_000)
         # The same finished runs the comparison table counts
-        runs_df = history_df if history_df.empty else history_df[
-            history_df["status"].isin(["success", "failed", "partial"])
-        ]
+        finished = [run for run in history if run["status"] in ("success", "failed", "partial")]
 
-        total_runs = len(runs_df) if not runs_df.empty else 0
-        success_runs = len(runs_df[runs_df["status"] == "success"]) if not runs_df.empty else 0
-        success_rate = (success_runs / total_runs * 100) if total_runs > 0 else 0.0
+        total_runs = len(finished)
+        success_runs = sum(run["status"] == "success" for run in finished)
+        success_rate = (success_runs / total_runs * 100) if total_runs else 0.0
 
-        import math
-        def safe_float(val, default=0.0):
-            try:
-                f = float(val)
-                return default if math.isnan(f) or math.isinf(f) else f
-            except Exception:
-                return default
-
-        avg_completion = safe_float(runs_df["completion_time_sec"].mean()) if not runs_df.empty and "completion_time_sec" in runs_df else 0.0
-        avg_tokens = safe_float(runs_df["total_tokens"].mean()) if not runs_df.empty and "total_tokens" in runs_df else 0.0
-        avg_retries = safe_float(runs_df["total_retries"].mean()) if not runs_df.empty and "total_retries" in runs_df else 0.0
+        def average(column: str) -> float:
+            values = [run[column] for run in finished if run[column] is not None]
+            return sum(values) / len(values) if values else 0.0
 
         return {
             "overview": {
                 "total_runs": total_runs,
-                "overall_success_rate": round(safe_float(success_rate), 1),
-                "avg_completion_time_sec": round(avg_completion, 1),
-                "avg_tokens": round(avg_tokens, 0),
-                "avg_retries": round(avg_retries, 2),
+                "overall_success_rate": round(success_rate, 1),
+                "avg_completion_time_sec": round(average("completion_time_sec"), 1),
+                "avg_tokens": round(average("total_tokens"), 0),
+                "avg_retries": round(average("total_retries"), 2),
             },
-            "strategy_comparison": sanitize_records(strategy_df),
-            "recent_runs": sanitize_records(recent_df),
+            "strategy_comparison": strategies,
+            "recent_runs": history[:100],
         }
     except Exception as e:
         logger.error(f"Error computing metrics: {e}", exc_info=True)
@@ -1344,7 +1359,7 @@ async def agent_websocket(websocket: WebSocket, run_id: str):
     # or the client reconnected to an old run), tell the client to reset its
     # Agent View instead of waiting forever. Never resumes an old task.
     if run_id not in ws_manager.run_cancel_events and run_id not in ws_manager.run_outcomes:
-        await ws_manager.broadcast(run_id, "run_cleared", {"run_id": run_id})
+        await ws_manager.broadcast(run_id, "run_cleared", {"run_id": run_id, "lost": True})
     try:
         # Keep connection open and handle client messages
         while True:
@@ -1467,11 +1482,14 @@ AGENTIC_STRATEGIES = {"dynamic", "static", "self_reflective", "failure_recovery"
 async def _end_cancelled_run(run_id: str, exp_logger: ExperimentLogger, metrics: MetricsCollector):
     metrics.stop()
     m = metrics.metrics
+    stopped_by_server = run_id in ws_manager.stop_reasons
     await exp_logger.end_run(
-        run_id=run_id, status="cancelled",
+        run_id=run_id, status="failed" if stopped_by_server else "cancelled",
         total_actions=m.total_actions, total_retries=m.recovery_attempts,
         total_tokens=m.total_tokens, completion_time_sec=m.total_time_sec,
     )
+    if stopped_by_server:
+        await ws_manager.broadcast(run_id, "run_finished", {})
 
 
 async def _execute_agentic_run(
@@ -2483,6 +2501,7 @@ async def execute_agent_run(
             del ws_manager.run_cancel_events[run_id]
         ws_manager.run_sessions.pop(run_id, None)
         ws_manager.active_browsers.pop(run_id, None)
+        ws_manager.stop_reasons.pop(run_id, None)
 
 
 _frontend_dist_dir = Path(

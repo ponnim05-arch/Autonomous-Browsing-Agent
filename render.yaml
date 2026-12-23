@@ -6,7 +6,9 @@ services:
   - type: web
     name: browser-agent-api
     runtime: python
-    plan: starter # needs ~512MB+ RAM for headless Chromium; use "standard" for smoother runs
+    # 512 MB (free and the cheapest paid plan) is enough for simple sites only.
+    # YouTube and other heavy sites need "standard" (2 GB, costs more).
+    plan: starter
     region: oregon
     rootDir: backend
     buildCommand: |
