@@ -22,7 +22,7 @@ The system combines:
 1. **A High-Performance FastAPI Backend**: Houses the core agent framework, browser execution engine, telemetry collectors, and WebSocket streaming.
 2. **A Modern React 19 Frontend**: Real-time glassmorphism interface powered by Vite, Tailwind CSS v4, Lucide Icons, and Recharts with live browser screenshot viewport streaming.
 3. **An Intelligent Dual-Tier Model Router**: Intelligently routes tasks between ultra-fast vision models (`FAST`), deep reasoning models (`REASONING`), and deterministic zero-token local actions (`NO_LLM`).
-4. **Unified Plan-then-Execute Engine**: Pre-plans deterministic action sequences with checkpoints for blazing speed, with automatic fallback to adaptive Observe-Think-Act loops upon uncertainty or DOM drift.
+4. **Unified Plan-then-Execute Engine**: Pre-plans deterministic action sequences with checkpoints for blazing speed. A failed step is retried, and the run stops if a page load or checkpoint step keeps failing.
 5. **Multi-Platform Delivery**: Runs as a local web app, a standalone packaged Windows desktop application (Electron), or a split cloud deployment (Vercel frontend + Render backend).
 
 ---
@@ -342,7 +342,7 @@ The React application features 5 primary views accessible via the navigation hea
 
 | Strategy | Badge | How it Works | Best Used For |
 | :--- | :---: | :--- | :--- |
-| **`plan_then_execute`** | ⚡ Ultra Fast | Generates a complete sequence of concrete browser actions with designated checkpoints in a single LLM call. Actions execute deterministically in batch with zero per-step LLM latency. Automatically falls back to recovery if a checkpoint fails. | High-speed tasks, e-commerce searches, multi-item cart additions, well-defined workflows. |
+| **`plan_then_execute`** | ⚡ Ultra Fast | Generates a complete sequence of concrete browser actions with designated checkpoints in a single LLM call. Actions execute deterministically in batch with zero per-step LLM latency. A failed step is retried up to twice; the run stops if a page load or checkpoint step still fails. | High-speed tasks, e-commerce searches, multi-item cart additions, well-defined workflows. |
 | **`dynamic`** | 🟢 Adaptive | Classical Observe-Think-Act loop. Prunes the accessibility tree and feeds current DOM state back to the LLM after every action to determine the next step. | Sites with complex dynamic state, unknown interactive steps, or unpredictable popups. |
 | **`static`** | 🔵 Baseline | Fills one fixed prompt template with the current page elements. It retries with the same prompt: no repair advice and no strategy switching. | Experimental baseline for empirical comparison against adaptive strategies. |
 | **`self_reflective`** | 🟡 CoT | Implements a Chain-of-Thought (CoT) reflection step evaluating DOM delta changes, verifying if the last action achieved its sub-goal, and assessing confidence before committing the next action. | High-precision workflows, multi-form submissions, and error-sensitive navigation. |

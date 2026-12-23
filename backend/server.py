@@ -1271,7 +1271,12 @@ async def get_metrics():
     evaluator = Evaluator(default_config)
     try:
         strategy_df = await evaluator.compare_strategies()
-        runs_df = await evaluator.get_run_history(limit=100)
+        history_df = await evaluator.get_run_history(limit=1_000_000)
+        recent_df = history_df.head(100)
+        # The same finished runs the comparison table counts
+        runs_df = history_df if history_df.empty else history_df[
+            history_df["status"].isin(["success", "failed", "partial"])
+        ]
 
         total_runs = len(runs_df) if not runs_df.empty else 0
         success_runs = len(runs_df[runs_df["status"] == "success"]) if not runs_df.empty else 0
@@ -1298,7 +1303,7 @@ async def get_metrics():
                 "avg_retries": round(avg_retries, 2),
             },
             "strategy_comparison": sanitize_records(strategy_df),
-            "recent_runs": sanitize_records(runs_df),
+            "recent_runs": sanitize_records(recent_df),
         }
     except Exception as e:
         logger.error(f"Error computing metrics: {e}", exc_info=True)
