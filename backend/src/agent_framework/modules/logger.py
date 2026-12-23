@@ -119,6 +119,10 @@ class ExperimentLogger:
                     logger.warning(f"[M10] Supabase init failed: {e}")
         return self._supabase_client
 
+    async def ensure_schema(self) -> None:
+        """Create the local tables, so they can be read before any run exists."""
+        await self._ensure_init()
+
     async def _ensure_init(self) -> None:
         """Create local DB and tables on first use."""
         if self._initialized:
