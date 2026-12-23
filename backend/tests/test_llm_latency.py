@@ -2,12 +2,14 @@
 
 import json
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
+from tenacity import wait_none
 
 from agent_framework.config import AgentConfig
-from agent_framework.llm_client import LLMClient
+from agent_framework.llm_client import LLMClient, LLMError
 
 
 class _ModelServer(ThreadingHTTPServer):
@@ -15,12 +17,14 @@ class _ModelServer(ThreadingHTTPServer):
         super().__init__(("127.0.0.1", 0), _Handler)
         self.bodies: list[dict] = []
         self.status = 200
+        self.delay = 0.0
 
 
 class _Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         body = self.rfile.read(int(self.headers["Content-Length"]))
         self.server.bodies.append(json.loads(body))
+        time.sleep(self.server.delay)
         reply = {
             "id": "x", "object": "chat.completion", "created": 0, "model": "m",
             "choices": [{"index": 0, "finish_reason": "stop",
@@ -32,7 +36,10 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
-        self.wfile.write(data)
+        try:
+            self.wfile.write(data)
+        except BrokenPipeError:
+            pass  # the client gave up waiting
 
     def log_message(self, *args):
         pass
@@ -72,3 +79,52 @@ async def test_reasoning_can_still_be_switched_on(server):
     assert options["thinking"] is True
     assert options["enable_thinking"] is True
     assert server.bodies[0]["top_p"] == 0.95
+
+
+@pytest.fixture
+def no_backoff(monkeypatch):
+    for method in (LLMClient._call_nvidia, LLMClient._call_nvidia_model):
+        monkeypatch.setattr(method.retry, "wait", wait_none())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("call", ["complete", "complete_fast"])
+async def test_a_failing_server_is_tried_three_times_in_total(server, no_backoff, call):
+    # The SDK retried twice inside each of the app's three attempts (9 requests),
+    # and the fast tier then started over on the same model.
+    server.status = 500
+
+    with pytest.raises(LLMError):
+        await getattr(_client(), call)("hi")
+
+    assert len(server.bodies) == 3
+
+
+@pytest.mark.asyncio
+async def test_a_rejected_key_is_not_retried(server, no_backoff):
+    server.status = 401
+
+    with pytest.raises(LLMError):
+        await _client().complete("hi")
+
+    assert len(server.bodies) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_different_fast_model_still_falls_back_to_the_main_model(server, no_backoff):
+    server.status = 500
+
+    with pytest.raises(LLMError):
+        await _client(fast_model="small", llm_model="main").complete_fast("hi")
+
+    assert [b["model"] for b in server.bodies] == ["small"] * 3 + ["main"] * 3
+
+
+@pytest.mark.asyncio
+async def test_a_silent_server_is_given_up_after_the_configured_time(server, no_backoff):
+    server.delay = 1.0
+
+    with pytest.raises(LLMError):
+        await _client(llm_timeout_sec=0.2).complete("hi")
+
+    assert len(server.bodies) == 3

@@ -75,6 +75,9 @@ class AgentConfig:
         default_factory=lambda: os.getenv("LLM_REASONING_EFFORT", "low")
     )
     max_tokens_per_call: int = 4096
+    llm_timeout_sec: float = field(
+        default_factory=lambda: float(os.getenv("LLM_TIMEOUT_SEC", "30"))
+    )
     token_budget_per_task: int = 100_000
 
     # ── Model Routing ──────────────────────────────────────────────

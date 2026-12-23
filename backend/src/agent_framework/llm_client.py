@@ -14,7 +14,7 @@ import time
 from contextvars import ContextVar
 from typing import Any, Optional
 
-from tenacity import retry, stop_after_attempt, wait_exponential, retry_if_exception_type
+from tenacity import retry, stop_after_attempt, wait_exponential, retry_if_exception
 
 from .config import AgentConfig, default_config
 
@@ -28,6 +28,14 @@ class LLMError(Exception):
 # Set by a run to have every model call made on its behalf counted, whichever
 # LLMClient instance makes it. Each asyncio task sees its own value.
 usage_collector: ContextVar[Any] = ContextVar("llm_usage_collector", default=None)
+
+
+def _transient(exc: BaseException) -> bool:
+    """Worth sending again: no answer at all, rate limited, or a server error."""
+    if isinstance(exc, LLMError):
+        return False
+    status = getattr(exc, "status_code", None)
+    return status is None or status in (408, 409, 429) or status >= 500
 
 
 async def _metered(tier: str, call: Any) -> tuple[str, int]:
@@ -78,7 +86,7 @@ class LLMClient:
     async def complete(self, prompt: str, temperature: Optional[float] = None) -> tuple[str, int]:
         """
         Send a prompt and return (response_text, tokens_used).
-        Retries up to 3 times with exponential backoff on transient errors.
+        At most 3 attempts, with exponential backoff, on transient errors only.
         """
         self._call_count += 1
         temp = temperature if temperature is not None else self.config.llm_temperature
@@ -118,6 +126,8 @@ class LLMClient:
                 api_key=self._api_key_for_model(self.config.fast_model),
             ))
         except Exception as e:
+            if self.config.fast_model == self.config.llm_model:
+                raise LLMError(str(e)) from e  # the fallback would be the same model
             logger.warning(f"[LLM] Fast model failed: {e}. Falling back to default.")
             return await self.complete(prompt, temperature)
 
@@ -141,6 +151,8 @@ class LLMClient:
                 api_key=self._api_key_for_model(self.config.reasoning_model),
             ))
         except Exception as e:
+            if self.config.reasoning_model == self.config.llm_model:
+                raise LLMError(str(e)) from e  # the fallback would be the same model
             logger.warning(f"[LLM] Reasoning model failed: {e}. Falling back to default.")
             return await self.complete(prompt, temperature)
 
@@ -177,14 +189,15 @@ class LLMClient:
                 base_url=self.config.nvidia_base_url,
                 api_key=resolved_api_key,
                 default_headers={"Accept": "application/json"},
-                timeout=45.0,
+                timeout=self.config.llm_timeout_sec,
+                max_retries=0,
             )
         return self._nvidia_clients[resolved_api_key]
 
     @retry(
         stop=stop_after_attempt(3),
         wait=wait_exponential(multiplier=1, min=2, max=10),
-        retry=retry_if_exception_type(Exception),
+        retry=retry_if_exception(_transient),
         reraise=True,
     )
     async def _call_nvidia_model(
@@ -230,7 +243,7 @@ class LLMClient:
     @retry(
         stop=stop_after_attempt(3),
         wait=wait_exponential(multiplier=1, min=2, max=10),
-        retry=retry_if_exception_type(Exception),
+        retry=retry_if_exception(_transient),
         reraise=True,
     )
     async def _call_nvidia(self, prompt: str, temperature: float) -> tuple[str, int]:
@@ -273,7 +286,7 @@ class LLMClient:
     @retry(
         stop=stop_after_attempt(3),
         wait=wait_exponential(multiplier=1, min=2, max=10),
-        retry=retry_if_exception_type(Exception),
+        retry=retry_if_exception(_transient),
         reraise=True,
     )
     async def _call_gemini(self, prompt: str, temperature: float) -> tuple[str, int]:
@@ -322,7 +335,7 @@ class LLMClient:
     @retry(
         stop=stop_after_attempt(3),
         wait=wait_exponential(multiplier=1, min=2, max=10),
-        retry=retry_if_exception_type(Exception),
+        retry=retry_if_exception(_transient),
         reraise=True,
     )
     async def _call_openai(self, prompt: str, temperature: float) -> tuple[str, int]:
@@ -331,7 +344,7 @@ class LLMClient:
         api_key = self.config.openai_api_key
         if not api_key:
             raise LLMError("OPENAI_API_KEY is not set.")
-        client = AsyncOpenAI(api_key=api_key)
+        client = AsyncOpenAI(api_key=api_key, timeout=self.config.llm_timeout_sec, max_retries=0)
 
         resp = await client.chat.completions.create(
             model=self.config.llm_model,
@@ -348,7 +361,7 @@ class LLMClient:
     @retry(
         stop=stop_after_attempt(3),
         wait=wait_exponential(multiplier=1, min=2, max=10),
-        retry=retry_if_exception_type(Exception),
+        retry=retry_if_exception(_transient),
         reraise=True,
     )
     async def _call_anthropic(self, prompt: str, temperature: float) -> tuple[str, int]:
@@ -357,7 +370,7 @@ class LLMClient:
         api_key = self.config.anthropic_api_key
         if not api_key:
             raise LLMError("ANTHROPIC_API_KEY is not set.")
-        client = ant.AsyncAnthropic(api_key=api_key)
+        client = ant.AsyncAnthropic(api_key=api_key, timeout=self.config.llm_timeout_sec, max_retries=0)
 
         resp = await client.messages.create(
             model=self.config.llm_model,
