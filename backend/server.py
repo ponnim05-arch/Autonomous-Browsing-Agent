@@ -69,6 +69,7 @@ from agent_framework.modules.browser_executor import (
     BrowserNotStartedError,
     BrowserStartupError,
 )
+from agent_framework.llm_client import usage_collector
 from agent_framework.modules.action_selector import ActionSelector
 from agent_framework.modules.evaluator import Evaluator
 from agent_framework.modules.intent_parser import IntentParser
@@ -1405,6 +1406,16 @@ MAX_ACTION_RETRIES = 2
 AGENTIC_STRATEGIES = {"dynamic", "static", "self_reflective", "failure_recovery"}
 
 
+async def _end_cancelled_run(run_id: str, exp_logger: ExperimentLogger, metrics: MetricsCollector):
+    metrics.stop()
+    m = metrics.metrics
+    await exp_logger.end_run(
+        run_id=run_id, status="cancelled",
+        total_actions=m.total_actions, total_retries=m.recovery_attempts,
+        total_tokens=m.total_tokens, completion_time_sec=m.total_time_sec,
+    )
+
+
 async def _execute_agentic_run(
     run_id: str,
     goal: str,
@@ -1464,17 +1475,11 @@ async def _execute_agentic_run(
             step_counter = 0
             steps_succeeded = 0
             failed_steps: list[dict] = []
-            total_tokens = 0
 
             for st_idx, sub_task in enumerate(subtasks):
                 if cancel_event.is_set():
                     await ws_manager.broadcast(run_id, "status", {"message": "Run cancelled by user."})
-                    await exp_logger.end_run(
-                        run_id=run_id, status="cancelled",
-                        total_actions=metrics.total_actions,
-                        total_retries=0, total_tokens=total_tokens,
-                        completion_time_sec=metrics.metrics.total_time_sec,
-                    )
+                    await _end_cancelled_run(run_id, exp_logger, metrics)
                     return
 
                 retry_count = 0
@@ -1482,6 +1487,8 @@ async def _execute_agentic_run(
                 sub_done = False
 
                 while retry_count <= config.max_retries_per_subtask and not sub_done:
+                    if retry_count:
+                        metrics.record_recovery()
                     # ── M3: Strategy selection (escalation aware) ────────
                     strategy_ctx = strategy_selector.select(
                         sub_task,
@@ -1525,7 +1532,6 @@ async def _execute_agentic_run(
                         logger.error(f"[Run {run_id}] Action selection failed: {sel_err}", exc_info=True)
                         failed_steps.append({"step_index": st_idx, "action": sub_task.type, "error": str(sel_err)})
                         break
-                    total_tokens += tokens
 
                     # ── M5: Execute action in browser ────────────────────
                     try:
@@ -1561,7 +1567,6 @@ async def _execute_agentic_run(
                             confidence_score=0.3,
                         )
                         vtokens = 0
-                    total_tokens += vtokens
                     last_verification = verification
 
                     step_success = act_ok and verification.status != "failure"
@@ -1608,7 +1613,6 @@ async def _execute_agentic_run(
                                 current_page_state=prev_page,
                                 attempt_number=retry_count + 1,
                             ))
-                            total_tokens += rtokens
                             try:
                                 await exp_logger.log_repair(
                                     run_id=run_id,
@@ -1675,7 +1679,7 @@ async def _execute_agentic_run(
                 status=run_status,
                 total_actions=m.total_actions if m else 0,
                 total_retries=m.recovery_attempts if m else 0,
-                total_tokens=total_tokens or (m.total_tokens if m else 0),
+                total_tokens=m.total_tokens if m else 0,
                 completion_time_sec=m.total_time_sec if m else 0.0,
             )
             await ws_manager.broadcast(run_id, "run_finished", {
@@ -2064,6 +2068,7 @@ async def execute_agent_run(
     exp_logger = ExperimentLogger(config)
     metrics = MetricsCollector()
     metrics.start()
+    usage_collector.set(metrics)  # counts this run's model calls
     observer = PageObserver(config)
     verifier = Verifier(config)
     state_mgr = StateManager()
@@ -2145,6 +2150,12 @@ async def execute_agent_run(
                 "task_type": plan_obj.task_type,
             }
 
+        elif plan_dict and strategy == "plan_then_execute":
+            # A previewed plan (/api/plan) was paid for before this run began
+            planned = plan_dict.get("tokens")
+            if isinstance(planned, int) and planned > 0:
+                metrics.record_llm_call("default", tokens=planned, phase="plan")
+
         steps_data = plan_dict.get("steps", []) if plan_dict else []
         total_steps = len(steps_data)
         state_mgr.set_goal(goal, total_steps)
@@ -2168,14 +2179,7 @@ async def execute_agent_run(
             for i, step_info in enumerate(steps_data):
                 if cancel_event.is_set():
                     await ws_manager.broadcast(run_id, "status", {"message": "Run cancelled by user."})
-                    await exp_logger.end_run(
-                        run_id=run_id,
-                        status="cancelled",
-                        total_actions=metrics.total_actions,
-                        total_retries=0,
-                        total_tokens=0,
-                        completion_time_sec=metrics.metrics.total_time_sec,
-                    )
+                    await _end_cancelled_run(run_id, exp_logger, metrics)
                     return
 
                 if halted:
@@ -2202,6 +2206,7 @@ async def execute_agent_run(
                 description = step_info.get("description", "")
 
                 action_obj = ActionObject(action=action_type, selector=selector, value=value)
+                tokens_before_step = metrics.metrics.total_tokens
 
                 step_start_payload = {
                     "step_index": i,
@@ -2223,6 +2228,8 @@ async def execute_agent_run(
                 for attempt in range(1, MAX_ACTION_RETRIES + 2):  # 1 try + MAX_ACTION_RETRIES retries
                     if cancel_event.is_set():
                         break
+                    if attempt > 1:
+                        metrics.record_recovery()
 
                     t0 = time.time()
                     try:
@@ -2302,7 +2309,7 @@ async def execute_agent_run(
                         action=action_obj,
                         page_state=page_state,
                         verification=VerificationResult(status="success" if act_success else "failure", reason=act_err or "OK"),
-                        tokens_used=0,
+                        tokens_used=metrics.metrics.total_tokens - tokens_before_step,
                         duration_ms=duration_ms,
                     )
                 except Exception as log_err:

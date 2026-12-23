@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
+from contextvars import ContextVar
 from typing import Any, Optional
 
 from tenacity import retry, stop_after_attempt, wait_exponential, retry_if_exception_type
@@ -21,6 +23,21 @@ logger = logging.getLogger(__name__)
 
 class LLMError(Exception):
     """Raised when all LLM providers fail."""
+
+
+# Set by a run to have every model call made on its behalf counted, whichever
+# LLMClient instance makes it. Each asyncio task sees its own value.
+usage_collector: ContextVar[Any] = ContextVar("llm_usage_collector", default=None)
+
+
+async def _metered(tier: str, call: Any) -> tuple[str, int]:
+    """Await a provider call and report its cost to the active run."""
+    started = time.time()
+    text, tokens = await call
+    collector = usage_collector.get()
+    if collector is not None:
+        collector.record_llm_call(tier, tokens=tokens, duration_ms=(time.time() - started) * 1000)
+    return text, tokens
 
 
 class LLMClient:
@@ -67,16 +84,16 @@ class LLMClient:
         temp = temperature if temperature is not None else self.config.llm_temperature
         try:
             if self._provider in ("nvidia", "deepseek"):
-                return await self._call_nvidia(prompt, temp)
+                return await _metered("default", self._call_nvidia(prompt, temp))
             elif self._provider == "gemini":
-                return await self._call_gemini(prompt, temp)
+                return await _metered("default", self._call_gemini(prompt, temp))
             elif self._provider == "openai":
-                return await self._call_openai(prompt, temp)
+                return await _metered("default", self._call_openai(prompt, temp))
             elif self._provider == "anthropic":
-                return await self._call_anthropic(prompt, temp)
+                return await _metered("default", self._call_anthropic(prompt, temp))
             else:
                 # Default fallback to NVIDIA
-                return await self._call_nvidia(prompt, temp)
+                return await _metered("default", self._call_nvidia(prompt, temp))
         except Exception as e:
             logger.error(f"LLM call failed ({self._provider}): {e}")
             raise LLMError(str(e)) from e
@@ -93,13 +110,13 @@ class LLMClient:
 
         logger.debug(f"[LLM] Fast model call ({self.config.fast_model})")
         try:
-            return await self._call_nvidia_model(
+            return await _metered("fast", self._call_nvidia_model(
                 prompt, temperature,
                 model=self.config.fast_model,
                 max_tokens=self.config.fast_model_max_tokens,
                 thinking=False,
                 api_key=self._api_key_for_model(self.config.fast_model),
-            )
+            ))
         except Exception as e:
             logger.warning(f"[LLM] Fast model failed: {e}. Falling back to default.")
             return await self.complete(prompt, temperature)
@@ -116,13 +133,13 @@ class LLMClient:
 
         logger.debug(f"[LLM] Reasoning model call ({self.config.reasoning_model})")
         try:
-            return await self._call_nvidia_model(
+            return await _metered("reasoning", self._call_nvidia_model(
                 prompt, temperature,
                 model=self.config.reasoning_model,
                 max_tokens=self.config.reasoning_model_max_tokens,
                 thinking=self.config.llm_thinking,
                 api_key=self._api_key_for_model(self.config.reasoning_model),
-            )
+            ))
         except Exception as e:
             logger.warning(f"[LLM] Reasoning model failed: {e}. Falling back to default.")
             return await self.complete(prompt, temperature)
