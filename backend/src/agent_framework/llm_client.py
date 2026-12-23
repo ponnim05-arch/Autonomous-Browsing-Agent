@@ -153,6 +153,18 @@ class LLMClient:
             return self.config.nvidia_reasoning_api_key
         return self.config.nvidia_api_key
 
+    def _set_thinking(self, kwargs: dict, thinking: bool) -> None:
+        """
+        Always say whether to reason. Leaving it out means "on" at the server:
+        several times slower, and it can spend all of max_tokens before any
+        answer is written.
+        """
+        options: dict = {"thinking": thinking, "enable_thinking": thinking}
+        if thinking:
+            options["reasoning_effort"] = self.config.llm_reasoning_effort
+            kwargs["top_p"] = 0.95
+        kwargs["extra_body"] = {"chat_template_kwargs": options}
+
     def _get_nvidia_client(self, api_key: str | None = None):
         from openai import AsyncOpenAI
 
@@ -190,14 +202,7 @@ class LLMClient:
             "stream": False,
         }
 
-        if thinking:
-            kwargs["extra_body"] = {
-                "chat_template_kwargs": {
-                    "thinking": True,
-                    "reasoning_effort": self.config.llm_reasoning_effort,
-                }
-            }
-            kwargs["top_p"] = 0.95
+        self._set_thinking(kwargs, thinking)
 
         try:
             resp = await client.chat.completions.create(**kwargs)
@@ -240,15 +245,7 @@ class LLMClient:
             "stream": False,
         }
 
-        # If thinking/reasoning is explicitly enabled, pass chat_template_kwargs
-        if self.config.llm_thinking:
-            kwargs["extra_body"] = {
-                "chat_template_kwargs": {
-                    "thinking": True,
-                    "reasoning_effort": self.config.llm_reasoning_effort,
-                }
-            }
-            kwargs["top_p"] = 0.95
+        self._set_thinking(kwargs, self.config.llm_thinking)
 
         try:
             resp = await client.chat.completions.create(**kwargs)

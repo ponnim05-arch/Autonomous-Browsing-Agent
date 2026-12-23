@@ -85,7 +85,7 @@ class AgentConfig:
         default_factory=lambda: os.getenv("REASONING_MODEL", "nvidia/nemotron-3-ultra-550b-a55b")
     )
 
-    fast_model_max_tokens: int = 512
+    fast_model_max_tokens: int = 1024  # a full plan is ~430
     reasoning_model_max_tokens: int = 4096
 
     # ── Performance ────────────────────────────────────────────────
