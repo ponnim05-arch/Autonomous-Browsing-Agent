@@ -1659,13 +1659,21 @@ class BrowserExecutor:
         if not page or page.is_closed():
             return None
 
+        # One budget for the whole lookup. Early guesses wait for a page that is
+        # still loading; once it is spent, the rest only check what is there.
+        deadline = time.monotonic() + self.config.element_lookup_timeout_ms / 1000
+
+        def wait_ms(cap: int) -> int:
+            left = int((deadline - time.monotonic()) * 1000)
+            return max(100, min(timeout, cap, left))  # never 0: that means no limit
+
         # 0. An element ID from the page snapshot names exactly one element.
         #    Never cached or fuzzy-matched: after a page change it must fail.
         ref = REF_PATTERN.match(selector.strip())
         if ref:
             try:
                 el = page.locator(f"aria-ref={ref[1]}")
-                await el.wait_for(state="visible", timeout=min(timeout, 2000))
+                await el.wait_for(state="visible", timeout=wait_ms(2000))
                 return el
             except Exception:
                 logger.warning(f"[M5] Element ID '{ref[1]}' is not on the current page")
@@ -1676,7 +1684,7 @@ class BrowserExecutor:
             cached = self._selector_cache[selector]
             try:
                 el = page.locator(cached).first
-                await el.wait_for(state="visible", timeout=min(timeout, 2000))
+                await el.wait_for(state="visible", timeout=wait_ms(2000))
                 return el
             except Exception:
                 # Cache miss / DOM mutated — remove invalid entry
@@ -1700,7 +1708,7 @@ class BrowserExecutor:
             for s in search_btn_selectors:
                 try:
                     el = page.locator(s).first
-                    await el.wait_for(state="visible", timeout=min(timeout, 1500))
+                    await el.wait_for(state="visible", timeout=wait_ms(1500))
                     self._selector_cache[selector] = s
                     return el
                 except Exception:
@@ -1727,7 +1735,7 @@ class BrowserExecutor:
             for s in search_input_selectors:
                 try:
                     el = page.locator(s).first
-                    await el.wait_for(state="visible", timeout=min(timeout, 1500))
+                    await el.wait_for(state="visible", timeout=wait_ms(1500))
                     self._selector_cache[selector] = s
                     return el
                 except Exception:
@@ -1814,7 +1822,7 @@ class BrowserExecutor:
             for s in product_selectors:
                 try:
                     el = page.locator(s).first
-                    await el.wait_for(state="visible", timeout=min(timeout, 2000))
+                    await el.wait_for(state="visible", timeout=wait_ms(2000))
                     self._selector_cache[selector] = s
                     return el
                 except Exception:
@@ -1875,7 +1883,7 @@ class BrowserExecutor:
             # Fallback to direct locator if none visible yet
             try:
                 el = page.locator(", ".join(cart_selectors)).first
-                await el.wait_for(state="attached", timeout=min(timeout, 2000))
+                await el.wait_for(state="attached", timeout=wait_ms(2000))
                 return el
             except Exception:
                 pass
@@ -1909,7 +1917,7 @@ class BrowserExecutor:
             combined = ", ".join(view_cart_selectors)
             try:
                 el = page.locator(combined).first
-                await el.wait_for(state="attached", timeout=min(timeout, 2500))
+                await el.wait_for(state="attached", timeout=wait_ms(2500))
                 self._selector_cache[selector] = combined
                 return el
             except Exception:
@@ -1952,7 +1960,7 @@ class BrowserExecutor:
             combined = ", ".join(buy_selectors)
             try:
                 el = page.locator(combined).first
-                await el.wait_for(state="attached", timeout=min(timeout, 2500))
+                await el.wait_for(state="attached", timeout=wait_ms(2500))
                 self._selector_cache[selector] = combined
                 return el
             except Exception:
@@ -1982,7 +1990,7 @@ class BrowserExecutor:
             for s in book_selectors:
                 try:
                     el = page.locator(s).first
-                    await el.wait_for(state="visible", timeout=min(timeout, 3000))
+                    await el.wait_for(state="visible", timeout=wait_ms(3000))
                     self._selector_cache[selector] = s
                     return el
                 except Exception:
@@ -2004,7 +2012,7 @@ class BrowserExecutor:
             for s in login_selectors:
                 try:
                     el = page.locator(s).first
-                    await el.wait_for(state="visible", timeout=min(timeout, 2000))
+                    await el.wait_for(state="visible", timeout=wait_ms(2000))
                     self._selector_cache[selector] = s
                     return el
                 except Exception:
@@ -2027,7 +2035,7 @@ class BrowserExecutor:
             for s in proceed_selectors:
                 try:
                     el = page.locator(s).first
-                    await el.wait_for(state="visible", timeout=min(timeout, 2000))
+                    await el.wait_for(state="visible", timeout=wait_ms(2000))
                     self._selector_cache[selector] = s
                     return el
                 except Exception:
@@ -2047,7 +2055,7 @@ class BrowserExecutor:
             for s in date_selectors:
                 try:
                     el = page.locator(s).first
-                    await el.wait_for(state="visible", timeout=min(timeout, 2000))
+                    await el.wait_for(state="visible", timeout=wait_ms(2000))
                     self._selector_cache[selector] = s
                     return el
                 except Exception:
@@ -2067,7 +2075,7 @@ class BrowserExecutor:
             for s in qty_selectors:
                 try:
                     el = page.locator(s).first
-                    await el.wait_for(state="visible", timeout=min(timeout, 2000))
+                    await el.wait_for(state="visible", timeout=wait_ms(2000))
                     self._selector_cache[selector] = s
                     return el
                 except Exception:
@@ -2114,7 +2122,7 @@ class BrowserExecutor:
             for s in video_selectors:
                 try:
                     el = page.locator(s).first
-                    await el.wait_for(state="visible", timeout=min(timeout, 3000))
+                    await el.wait_for(state="visible", timeout=wait_ms(3000))
                     self._selector_cache[selector] = s
                     return el
                 except Exception:
@@ -2133,7 +2141,7 @@ class BrowserExecutor:
             for s in play_selectors:
                 try:
                     el = page.locator(s).first
-                    await el.wait_for(state="visible", timeout=min(timeout, 2500))
+                    await el.wait_for(state="visible", timeout=wait_ms(2500))
                     self._selector_cache[selector] = s
                     return el
                 except Exception:
@@ -2153,7 +2161,7 @@ class BrowserExecutor:
             for s in volume_selectors:
                 try:
                     el = page.locator(s).first
-                    await el.wait_for(state="visible", timeout=min(timeout, 2000))
+                    await el.wait_for(state="visible", timeout=wait_ms(2000))
                     self._selector_cache[selector] = s
                     return el
                 except Exception:
@@ -2168,7 +2176,7 @@ class BrowserExecutor:
             for role in ("textbox", "searchbox", "button", "link", "combobox"):
                 try:
                     el = page.get_by_role(role, name=selector).first
-                    await el.wait_for(state="visible", timeout=min(timeout, 1200))
+                    await el.wait_for(state="visible", timeout=wait_ms(1200))
                     return el
                 except Exception:
                     continue
@@ -2176,7 +2184,7 @@ class BrowserExecutor:
             for kw in keywords:
                 try:
                     el = page.locator(f'[placeholder*="{kw}" i], [aria-label*="{kw}" i], input[name*="{kw}" i], textarea[name*="{kw}" i]').first
-                    await el.wait_for(state="visible", timeout=min(timeout, 1200))
+                    await el.wait_for(state="visible", timeout=wait_ms(1200))
                     self._selector_cache[selector] = f'[placeholder*="{kw}" i]'
                     return el
                 except Exception:
@@ -2185,7 +2193,7 @@ class BrowserExecutor:
         # 17. Try as direct CSS selector
         try:
             el = page.locator(selector).first
-            await el.wait_for(state="visible", timeout=min(timeout, 2000))
+            await el.wait_for(state="visible", timeout=wait_ms(2000))
             self._selector_cache[selector] = selector
             return el
         except Exception:
@@ -2194,7 +2202,7 @@ class BrowserExecutor:
         # 18. Try aria-label
         try:
             el = page.locator(f'[aria-label*="{selector}" i]').first
-            await el.wait_for(state="visible", timeout=min(timeout, 1500))
+            await el.wait_for(state="visible", timeout=wait_ms(1500))
             self._selector_cache[selector] = f'[aria-label*="{selector}" i]'
             return el
         except Exception:
@@ -2203,7 +2211,7 @@ class BrowserExecutor:
         # 19. Try placeholder
         try:
             el = page.locator(f'[placeholder*="{selector}" i]').first
-            await el.wait_for(state="visible", timeout=min(timeout, 1500))
+            await el.wait_for(state="visible", timeout=wait_ms(1500))
             self._selector_cache[selector] = f'[placeholder*="{selector}" i]'
             return el
         except Exception:
@@ -2212,7 +2220,7 @@ class BrowserExecutor:
         # 20. Try text match
         try:
             el = page.get_by_text(selector, exact=False).first
-            await el.wait_for(state="visible", timeout=min(timeout, 1500))
+            await el.wait_for(state="visible", timeout=wait_ms(1500))
             return el
         except Exception:
             pass
@@ -2221,7 +2229,7 @@ class BrowserExecutor:
         for role in ("button", "link", "textbox", "searchbox", "combobox"):
             try:
                 el = page.get_by_role(role, name=selector).first
-                await el.wait_for(state="visible", timeout=min(timeout, 1200))
+                await el.wait_for(state="visible", timeout=wait_ms(1200))
                 return el
             except Exception:
                 continue

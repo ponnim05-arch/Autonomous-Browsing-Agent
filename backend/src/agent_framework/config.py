@@ -128,6 +128,7 @@ class AgentConfig:
     )
     action_timeout_ms: int = 10_000
     page_load_timeout_ms: int = 30_000
+    element_lookup_timeout_ms: int = 4000  # waiting shared by all guesses for one element
     reuse_browser: bool = field(
         default_factory=lambda: os.getenv("REUSE_BROWSER", "false").lower() == "true"
     )
