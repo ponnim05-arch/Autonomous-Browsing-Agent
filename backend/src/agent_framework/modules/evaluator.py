@@ -25,6 +25,7 @@ import pandas as pd
 
 from ..config import AgentConfig, default_config
 from ..models import MetricsSummary
+from .logger import ExperimentLogger
 
 logger = logging.getLogger(__name__)
 
@@ -99,6 +100,7 @@ class Evaluator:
             strategy | task_success_rate | avg_retries | avg_completion_time_sec
             | avg_token_usage | action_accuracy | total_runs
         """
+        await ExperimentLogger(self.config).ensure_schema()
         async with aiosqlite.connect(self.config.db_path) as db:
             db.row_factory = aiosqlite.Row
 
@@ -156,6 +158,7 @@ class Evaluator:
 
     async def get_run_history(self, limit: int = 50) -> pd.DataFrame:
         """Return the most recent N runs as a DataFrame."""
+        await ExperimentLogger(self.config).ensure_schema()
         async with aiosqlite.connect(self.config.db_path) as db:
             db.row_factory = aiosqlite.Row
             async with db.execute(

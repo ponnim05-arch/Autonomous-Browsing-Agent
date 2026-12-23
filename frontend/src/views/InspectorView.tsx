@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { apiUrl } from "@/lib/api";
+import { runStats } from "@/lib/metrics";
 import { Search, Terminal, AlertTriangle, CheckCircle, Clock, Wrench, Shield, ChevronRight, Trash2, RefreshCw } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -97,6 +98,7 @@ export const InspectorView: React.FC = () => {
   };
 
   const summary = runDetails?.summary || {};
+  const stats = runStats(summary);
   const steps = runDetails?.steps || [];
   const repairs = runDetails?.repairs || [];
 
@@ -225,16 +227,16 @@ export const InspectorView: React.FC = () => {
                     <div className="rounded-lg bg-zinc-950 p-2.5 border border-white/5">
                       <span className="text-zinc-500 block text-[10px]">Action Accuracy</span>
                       <span className="font-semibold text-emerald-400">
-                        {summary.action_accuracy !== undefined ? `${summary.action_accuracy}%` : "100%"}
+                        {stats.accuracy}
                       </span>
                     </div>
                     <div className="rounded-lg bg-zinc-950 p-2.5 border border-white/5">
                       <span className="text-zinc-500 block text-[10px]">Total Retries</span>
-                      <span className="font-semibold text-amber-400">{summary.avg_retries || 0}</span>
+                      <span className="font-semibold text-amber-400">{stats.retries}</span>
                     </div>
                     <div className="rounded-lg bg-zinc-950 p-2.5 border border-white/5">
                       <span className="text-zinc-500 block text-[10px]">Tokens Used</span>
-                      <span className="font-semibold text-white">{summary.avg_token_usage || 0}</span>
+                      <span className="font-semibold text-white">{stats.tokens}</span>
                     </div>
                   </div>
                 </CardContent>
