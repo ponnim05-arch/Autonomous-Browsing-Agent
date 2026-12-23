@@ -70,8 +70,9 @@ from agent_framework.modules.browser_executor import (
     BrowserNotStartedError,
     BrowserStartupError,
 )
-from agent_framework.llm_client import usage_collector
+from agent_framework.llm_client import LLMClient, usage_collector
 from agent_framework.modules.action_selector import ActionSelector
+from agent_framework.modules.answerer import answer_goal, asks_for_information
 from agent_framework.modules.evaluator import Evaluator
 from agent_framework.modules.intent_parser import IntentParser
 from agent_framework.modules.logger import ExperimentLogger
@@ -815,13 +816,13 @@ async def get_run_details(run_id: str):
         latest_screenshot_base64 = None
         run_dir = RUNS_DIR / run_id
         if run_dir.exists():
-            pngs = sorted(run_dir.glob("step_*.png"))
+            pngs = sorted(run_dir.glob("step_*.jpg"))
             if pngs:
                 latest = pngs[-1]
                 latest_screenshot_url = f"/screenshots/{latest.relative_to(RUNS_DIR).as_posix()}"
                 try:
                     with open(latest, "rb") as f:
-                        latest_screenshot_base64 = f"data:image/png;base64,{base64.b64encode(f.read()).decode('utf-8')}"
+                        latest_screenshot_base64 = f"data:image/jpeg;base64,{base64.b64encode(f.read()).decode('utf-8')}"
                 except Exception:
                     pass
 
@@ -863,7 +864,7 @@ async def get_latest_screenshot(run_id: str):
     run_dir = RUNS_DIR / run_id
     if not run_dir.exists():
         raise HTTPException(status_code=404, detail="Run directory not found")
-    pngs = sorted(run_dir.glob("step_*.png"))
+    pngs = sorted(run_dir.glob("step_*.jpg"))
     if not pngs:
         raise HTTPException(status_code=404, detail="No screenshots found for this run")
     latest = pngs[-1]
@@ -871,7 +872,7 @@ async def get_latest_screenshot(run_id: str):
     b64 = None
     try:
         with open(latest, "rb") as f:
-            b64 = f"data:image/png;base64,{base64.b64encode(f.read()).decode('utf-8')}"
+            b64 = f"data:image/jpeg;base64,{base64.b64encode(f.read()).decode('utf-8')}"
     except Exception:
         pass
     return {
@@ -1270,7 +1271,12 @@ async def get_metrics():
     evaluator = Evaluator(default_config)
     try:
         strategy_df = await evaluator.compare_strategies()
-        runs_df = await evaluator.get_run_history(limit=100)
+        history_df = await evaluator.get_run_history(limit=1_000_000)
+        recent_df = history_df.head(100)
+        # The same finished runs the comparison table counts
+        runs_df = history_df if history_df.empty else history_df[
+            history_df["status"].isin(["success", "failed", "partial"])
+        ]
 
         total_runs = len(runs_df) if not runs_df.empty else 0
         success_runs = len(runs_df[runs_df["status"] == "success"]) if not runs_df.empty else 0
@@ -1297,7 +1303,7 @@ async def get_metrics():
                 "avg_retries": round(avg_retries, 2),
             },
             "strategy_comparison": sanitize_records(strategy_df),
-            "recent_runs": sanitize_records(runs_df),
+            "recent_runs": sanitize_records(recent_df),
         }
     except Exception as e:
         logger.error(f"Error computing metrics: {e}", exc_info=True)
@@ -1356,7 +1362,7 @@ async def _encode_screenshot(page_state, run_id: str) -> tuple:
         try:
             with open(p, "rb") as img_file:
                 b64 = base64.b64encode(img_file.read()).decode("utf-8")
-                screenshot_base64 = f"data:image/png;base64,{b64}"
+                screenshot_base64 = f"data:image/jpeg;base64,{b64}"
         except Exception as b64_err:
             logger.warning(f"Error encoding base64 screenshot: {b64_err}")
     return screenshot_rel, screenshot_base64
@@ -1409,6 +1415,23 @@ def _verify_goal_heuristic(goal: str, final_url: str | None, final_title: str | 
         return False, f"Only {steps_succeeded} of {total_steps} actions completed, so the goal is not confirmed."
 
     return False, "No actions completed successfully."
+
+
+async def _answer_for_user(goal: str, browser, page_state, config: AgentConfig) -> dict | None:
+    """The answer to what the goal asks, read from the final page. None if it asks nothing."""
+    if not asks_for_information(goal):
+        return None
+    items = list(getattr(page_state, "extracted_items", None) or [])
+    return await answer_goal(LLMClient(config), goal, await browser.page_text(), items)
+
+
+def _outcome_message(verified: bool, verification_message: str, answer: dict | None) -> tuple:
+    """A page without the requested information is not a success."""
+    if not answer:
+        return verified, verification_message
+    if verified:
+        return answer["found"], answer["answer"]
+    return False, f"{answer['answer']} — {verification_message}"
 
 
 MAX_ACTION_RETRIES = 2
@@ -1465,6 +1488,9 @@ async def _execute_agentic_run(
         # ── M2: Task decomposition ───────────────────────────────────
         await ws_manager.broadcast(run_id, "status", {"message": "🧩 Decomposing goal into sub-tasks (TaskDecomposer)..."})
         subtasks = await task_decomposer.decompose(goal_obj)
+        # A browser cannot "verify": those steps could only wait, fail and repair in
+        # a loop. The goal is checked, and answered, once all the steps are done.
+        subtasks = [st for st in subtasks if st.type != "verify"] or subtasks
         total_steps = len(subtasks)
 
         steps_data = [{"action": st.type, "description": st.goal, "checkpoint": st.type == "verify"} for st in subtasks]
@@ -1673,6 +1699,12 @@ async def _execute_agentic_run(
             goal_verified, verification_message = _verify_goal_heuristic(
                 goal, final_url, final_title, steps_succeeded, total_steps, failed_steps
             )
+            answer = None
+            if steps_succeeded:  # before metrics stop, so the call is counted
+                answer = await _answer_for_user(goal, browser, prev_page, config)
+            goal_verified, verification_message = _outcome_message(
+                goal_verified, verification_message, answer
+            )
 
             metrics.stop()
             m = getattr(metrics, "metrics", None)
@@ -1703,6 +1735,7 @@ async def _execute_agentic_run(
                 "status": run_status,
                 "summary": final_summary,
                 "message": run_message,
+                "answer": answer["answer"] if answer else None,
                 "final_url": final_url,
                 "final_title": final_title,
                 "final_screenshot": screenshot_rel,
@@ -2341,6 +2374,12 @@ async def execute_agent_run(
             goal_verified, verification_message = _verify_goal_heuristic(
                 goal, final_url, final_title, steps_succeeded, total_steps, failed_steps
             )
+            answer = None
+            if steps_succeeded:  # before metrics stop, so the call is counted
+                answer = await _answer_for_user(goal, browser, prev_page, config)
+            goal_verified, verification_message = _outcome_message(
+                goal_verified, verification_message, answer
+            )
 
             metrics.stop()
             m = getattr(metrics, "metrics", None)
@@ -2378,6 +2417,7 @@ async def execute_agent_run(
                     "status": run_status,
                     "summary": final_summary,
                     "message": run_message,
+                    "answer": answer["answer"] if answer else None,
                     "final_url": final_url,
                     "final_title": final_title,
                     "final_screenshot": screenshot_rel,

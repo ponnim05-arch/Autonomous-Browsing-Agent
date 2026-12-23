@@ -25,12 +25,16 @@ class FakeModel:
         self.calls = 0
         self.subtasks = 1
         self.prompts = []
+        self.found = True
 
     async def reply(self, client, prompt, *args, **kwargs):
         self.calls += 1
         self.prompts.append(prompt)
         await asyncio.sleep(0)
         low = prompt.lower()
+        if "page text:" in low:
+            # plain text: the live model often broke JSON when asked for a sentence
+            return ("The mouse costs 9.99" if self.found else "NOT FOUND: No price is shown"), self.cost
         if "repair specialist" in low:
             data = {"amendment_type": "selector_repair", "corrective_instruction": "retry",
                     "new_strategy": "dynamic", "retry_count": 1}
@@ -52,6 +56,9 @@ class FakeBrowser:
 
     failures = 1
     on_action = None
+
+    async def page_text(self):
+        return "Mouse 9.99"
 
     def __init__(self, *args, **kwargs):
         self.left = type(self).failures
@@ -174,7 +181,7 @@ def events(monkeypatch):
 async def test_static_baseline_retries_with_the_same_prompt_and_no_repair(tmp_path, model):
     row = await _run(tmp_path, "static")
     actions = [p for p in model.prompts if "Choose ONE action" in p]
-    assert len(actions) == 3  # attempt, its retry, then the added verify step
+    assert len(actions) == 2  # attempt and its retry
     assert actions[0] == actions[1]
     assert not any("repair specialist" in p.lower() for p in model.prompts)
     assert row["total_retries"] == 1
@@ -221,3 +228,45 @@ async def test_run_where_nothing_works_is_failed(tmp_path, model, strategy):
     FakeBrowser.failures = 99
     row = await _run(tmp_path, strategy, plan=_plan())
     assert row["status"] == "failed"
+
+
+QUESTION = "open the mouse page and tell me the price"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("strategy", ["dynamic", "plan_then_execute"])
+async def test_a_question_is_answered_in_the_final_message(tmp_path, model, events, strategy):
+    FakeBrowser.failures = 0
+    row = await _run(tmp_path, strategy, plan=_plan(), goal=QUESTION)
+    assert events["run_finished"]["answer"] == "The mouse costs 9.99"
+    assert "The mouse costs 9.99" in events["run_finished"]["message"]
+    assert row["status"] == "success"
+    assert row["total_tokens"] == model.calls * model.cost  # the answer call is counted
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("strategy", ["dynamic", "plan_then_execute"])
+async def test_a_question_the_page_cannot_answer_is_not_a_success(tmp_path, model, events, strategy):
+    FakeBrowser.failures = 0
+    model.found = False
+    row = await _run(tmp_path, strategy, plan=_plan(), goal=QUESTION)
+    assert row["status"] == "partial"
+    assert events["run_finished"]["answer"] == "No price is shown"
+    assert "No price is shown" in events["run_finished"]["message"]
+
+
+@pytest.mark.asyncio
+async def test_an_instruction_is_not_sent_for_an_answer(tmp_path, model, events):
+    FakeBrowser.failures = 0
+    await _run(tmp_path, "dynamic")
+    assert not any("page text:" in p.lower() for p in model.prompts)
+    assert events["run_finished"].get("answer") is None
+
+
+@pytest.mark.asyncio
+async def test_no_browser_step_is_spent_on_verifying(tmp_path, model, events):
+    # "wait" is all a browser can do for it, and it failed and repaired in a loop
+    FakeBrowser.failures = 0
+    row = await _run(tmp_path, "dynamic")
+    assert [s["action"] for s in events["plan_ready"]["steps"]] == ["search"]
+    assert row["total_actions"] == 1

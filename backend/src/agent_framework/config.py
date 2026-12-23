@@ -75,6 +75,9 @@ class AgentConfig:
         default_factory=lambda: os.getenv("LLM_REASONING_EFFORT", "low")
     )
     max_tokens_per_call: int = 4096
+    llm_timeout_sec: float = field(
+        default_factory=lambda: float(os.getenv("LLM_TIMEOUT_SEC", "30"))
+    )
     token_budget_per_task: int = 100_000
 
     # ── Model Routing ──────────────────────────────────────────────
@@ -85,7 +88,7 @@ class AgentConfig:
         default_factory=lambda: os.getenv("REASONING_MODEL", "nvidia/nemotron-3-ultra-550b-a55b")
     )
 
-    fast_model_max_tokens: int = 512
+    fast_model_max_tokens: int = 1024  # a full plan is ~430
     reasoning_model_max_tokens: int = 4096
 
     # ── Performance ────────────────────────────────────────────────
@@ -125,6 +128,7 @@ class AgentConfig:
     )
     action_timeout_ms: int = 10_000
     page_load_timeout_ms: int = 30_000
+    element_lookup_timeout_ms: int = 4000  # waiting shared by all guesses for one element
     reuse_browser: bool = field(
         default_factory=lambda: os.getenv("REUSE_BROWSER", "false").lower() == "true"
     )

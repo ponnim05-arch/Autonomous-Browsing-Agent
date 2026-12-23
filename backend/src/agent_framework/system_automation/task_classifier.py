@@ -46,7 +46,10 @@ _REVEAL_PATTERNS = re.compile(r"\b(explorer|explorer\.exe|show in|reveal|file lo
 _LOCAL_HINTS = re.compile(
     r"\b(my (?:laptop|computer|pc|machine|desktop|files?|downloads?|documents?|videos?|photos?|pictures?|music|drive)|"
     r"local (?:files?|folders?|drives?|system)|"
-    r"(?:my|the) (?:latest|newest|recent) \w+|"
+    # "the latest news" is a web question; "the latest pdf" is a file.
+    r"my (?:latest|newest|recent) \w+|"
+    r"the (?:latest|newest|recent) (?:files?|downloads?|folders?|"
+    + "|".join(map(re.escape, CATEGORY_ALIASES)) + r")|"
     r"\.py\b|\.pdf\b|\.mp4\b|\.mkv\b|\.docx\b|\.xlsx\b|\.zip\b)\b",
     re.IGNORECASE,
 )
@@ -129,6 +132,9 @@ def detect_filesystem_intent(goal: str) -> FilesystemIntent:
         return FilesystemIntent(matched=False)
 
     lowered = goal.lower()
+
+    if re.search(r"https?://|\bwww\.", lowered):
+        return FilesystemIntent(matched=False)  # a web address was given
 
     has_local_hint = bool(_LOCAL_HINTS.search(lowered))
     has_search_verb = bool(_SEARCH_VERBS.search(lowered))

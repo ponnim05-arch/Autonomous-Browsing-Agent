@@ -1,12 +1,17 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, lazy, Suspense } from "react";
 import { apiUrl, apiFetch, apiSocket, getApiToken } from "@/lib/api";
+import { addNewItems } from "@/lib/items";
 import { Navbar } from "@/components/Navbar";
 import { UpdateNotification } from "@/components/UpdateNotification";
 import { HomeView } from "@/views/HomeView";
 import { AgentView } from "@/views/AgentView";
-import { DashboardView } from "@/views/DashboardView";
 import { InspectorView } from "@/views/InspectorView";
 import { SettingsView } from "@/views/SettingsView";
+
+// The charts are most of the script, and only this tab draws them.
+const DashboardView = lazy(() =>
+  import("@/views/DashboardView").then((m) => ({ default: m.DashboardView }))
+);
 
 export function App() {
   const [activeTab, setActiveTab] = useState("home");
@@ -194,7 +199,7 @@ export function App() {
             setCurrentScreenshot(`${data.screenshot}?t=${Date.now()}`);
           }
           if (data.extracted_items && data.extracted_items.length > 0) {
-            setExtractedItems((prev) => [...prev, ...data.extracted_items]);
+            setExtractedItems((prev) => addNewItems(prev, data.extracted_items));
           }
           if (data.error) {
             setLogs((prev) => [
@@ -370,7 +375,11 @@ export function App() {
             onSendInteraction={handleSendInteraction}
           />
         )}
-        {activeTab === "dashboard" && <DashboardView />}
+        {activeTab === "dashboard" && (
+          <Suspense fallback={<p className="p-6 text-sm opacity-60">Loading charts…</p>}>
+            <DashboardView />
+          </Suspense>
+        )}
         {activeTab === "inspector" && <InspectorView />}
         {activeTab === "settings" && <SettingsView onTokenSaved={() => checkHealth(true)} />}
       </main>
