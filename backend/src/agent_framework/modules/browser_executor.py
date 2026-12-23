@@ -2408,8 +2408,7 @@ Output ONLY valid JSON:
                     
                     if (titleEl && linkEl) {
                         const title = titleEl.textContent.trim();
-                        let href = linkEl.getAttribute('href') || '';
-                        if (href.startsWith('/')) href = window.location.origin + href;
+                        const href = linkEl.href;
                         
                         let priceText = priceEl ? priceEl.textContent.trim() : '';
                         let priceNum = 0;
@@ -2442,8 +2441,7 @@ Output ONLY valid JSON:
                     
                     if (titleEl) {
                         const title = titleEl.textContent.trim();
-                        let href = linkEl ? linkEl.getAttribute('href') || '' : '';
-                        if (href.startsWith('/')) href = window.location.origin + href;
+                        const href = linkEl ? linkEl.href : '';
                         let priceText = priceEl ? priceEl.textContent.trim() : '';
                         let priceNum = parseFloat(priceText.replace(/[^0-9.]/g, '')) || 0;
                         
@@ -2465,14 +2463,17 @@ Output ONLY valid JSON:
             if (results.length === 0) {
                 const cards = document.querySelectorAll('article, .product-card, .product-item, .product, div.card, div.g');
                 cards.forEach(card => {
-                    const heading = card.querySelector('h1, h2, h3, h4, .title, a');
-                    const link = card.querySelector('a[href]');
-                    const price = card.querySelector('.price, [class*="price"], [id*="price"]');
+                    const heading = card.querySelector('h1, h2, h3, h4, .title') || card.querySelector('a');
+                    const link = heading && (heading.closest('a[href]') || heading.querySelector('a[href]')
+                        || card.querySelector('a[href]'));
+                    const priceSel = '.price, [class*="price"], [id*="price"]';
+                    const price = [...card.querySelectorAll(priceSel)]
+                        .find(e => !e.querySelector(priceSel) && /\\d/.test(e.textContent));
                     
                     if (heading && link) {
-                        const title = heading.textContent.trim();
-                        let href = link.getAttribute('href') || '';
-                        if (href.startsWith('/')) href = window.location.origin + href;
+                        const titled = heading.matches('[title]') ? heading : heading.querySelector('[title]');
+                        const title = ((titled && titled.title) || heading.textContent).trim();
+                        const href = link.href;
                         let priceText = price ? price.textContent.trim() : '';
                         let priceNum = parseFloat(priceText.replace(/[^0-9.]/g, '')) || 0;
                         
@@ -2494,8 +2495,7 @@ Output ONLY valid JSON:
             if (results.length === 0) {
                 const links = document.querySelectorAll('h2 a[href], h3 a[href], a[href]:has(h2), a[href]:has(h3)');
                 links.forEach(l => {
-                    let href = l.getAttribute('href') || '';
-                    if (href.startsWith('/')) href = window.location.origin + href;
+                    const href = l.href;
                     const text = l.textContent.trim();
                     if (text.length > 10 && href.startsWith('http') && !seenUrls.has(href)) {
                         seenUrls.add(href);
