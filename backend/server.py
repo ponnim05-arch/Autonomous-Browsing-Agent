@@ -148,6 +148,8 @@ class ConnectionManager:
         self.active_browsers: Dict[str, Any] = {}
         self.run_plans: Dict[str, Dict[str, Any]] = {}
         self.run_states: Dict[str, Dict[str, Any]] = {}
+        # How the latest runs ended, for a page that connects after the end
+        self.run_outcomes: Dict[str, Dict[str, Any]] = {}
 
     async def connect(self, run_id: str, websocket: WebSocket):
         await websocket.accept()
@@ -183,6 +185,20 @@ class ConnectionManager:
             except Exception:
                 pass
 
+        # A run can fail before the page that started it has connected
+        if run_id in self.run_outcomes:
+            try:
+                await websocket.send_text(
+                    json.dumps({
+                        "type": "run_finished",
+                        "run_id": run_id,
+                        "timestamp": time.time(),
+                        "data": self.run_outcomes[run_id],
+                    })
+                )
+            except Exception:
+                pass
+
     def disconnect(self, run_id: str, websocket: WebSocket):
         if run_id in self.active_connections:
             if websocket in self.active_connections[run_id]:
@@ -191,6 +207,13 @@ class ConnectionManager:
                 del self.active_connections[run_id]
 
     async def broadcast(self, run_id: str, event_type: str, data: Dict[str, Any]):
+        if event_type == "run_finished":
+            self.run_outcomes[run_id] = data
+            # Each may hold a screenshot, so keep only a few
+            while len(self.run_outcomes) > 5:
+                del self.run_outcomes[next(iter(self.run_outcomes))]
+        elif event_type == "run_cleared":
+            self.run_outcomes.pop(run_id, None)
         message = json.dumps({"type": event_type, "run_id": run_id, "timestamp": time.time(), "data": data})
         if run_id in self.active_connections:
             dead_sockets = []
@@ -1029,6 +1052,7 @@ async def clear_all_runs():
                 except Exception:
                     pass
 
+    ws_manager.run_outcomes.clear()
     for rid in running_ids:
         await ws_manager.broadcast(rid, "run_cleared", {"run_id": rid})
 
@@ -1040,6 +1064,7 @@ async def delete_run(run_id: str):
     """Delete a single recorded run with all of its steps, repairs and artifacts."""
     if run_id in ws_manager.run_cancel_events:
         raise HTTPException(status_code=409, detail="Run is still executing — stop or clear it first.")
+    ws_manager.run_outcomes.pop(run_id, None)
     result = await _delete_run_everything(run_id)
     if result["rows_deleted"] == 0 and not result["artifacts_deleted"]:
         raise HTTPException(status_code=404, detail="Run not found")
@@ -1318,7 +1343,7 @@ async def agent_websocket(websocket: WebSocket, run_id: str):
     # Orphan guard: if no run is executing for this id (e.g. backend restarted,
     # or the client reconnected to an old run), tell the client to reset its
     # Agent View instead of waiting forever. Never resumes an old task.
-    if run_id not in ws_manager.run_cancel_events:
+    if run_id not in ws_manager.run_cancel_events and run_id not in ws_manager.run_outcomes:
         await ws_manager.broadcast(run_id, "run_cleared", {"run_id": run_id})
     try:
         # Keep connection open and handle client messages

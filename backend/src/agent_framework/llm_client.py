@@ -38,6 +38,22 @@ def _transient(exc: BaseException) -> bool:
     return status is None or status in (408, 409, 429) or status >= 500
 
 
+_PROVIDER_NAMES = {"nvidia": "NVIDIA", "deepseek": "NVIDIA", "gemini": "Google",
+                   "openai": "OpenAI", "anthropic": "Anthropic"}
+
+
+def _as_llm_error(exc: Exception, provider: str) -> LLMError:
+    """Say what to do about a refused key; pass anything else on as it is."""
+    status = getattr(exc, "status_code", None)
+    if status in (401, 403):
+        name = _PROVIDER_NAMES.get(provider, provider)
+        return LLMError(
+            f"{name} refused the API key (error {status}). "
+            f"Enter a working {name} key in Settings, under Model keys."
+        )
+    return LLMError(str(exc))
+
+
 async def _metered(tier: str, call: Any) -> tuple[str, int]:
     """Await a provider call and report its cost to the active run."""
     started = time.time()
@@ -104,7 +120,7 @@ class LLMClient:
                 return await _metered("default", self._call_nvidia(prompt, temp))
         except Exception as e:
             logger.error(f"LLM call failed ({self._provider}): {e}")
-            raise LLMError(str(e)) from e
+            raise _as_llm_error(e, self._provider) from e
 
     async def complete_fast(self, prompt: str, temperature: float = 0.1) -> tuple[str, int]:
         """
@@ -127,7 +143,7 @@ class LLMClient:
             ))
         except Exception as e:
             if self.config.fast_model == self.config.llm_model:
-                raise LLMError(str(e)) from e  # the fallback would be the same model
+                raise _as_llm_error(e, self._provider) from e  # the fallback would be the same model
             logger.warning(f"[LLM] Fast model failed: {e}. Falling back to default.")
             return await self.complete(prompt, temperature)
 
@@ -152,7 +168,7 @@ class LLMClient:
             ))
         except Exception as e:
             if self.config.reasoning_model == self.config.llm_model:
-                raise LLMError(str(e)) from e  # the fallback would be the same model
+                raise _as_llm_error(e, self._provider) from e  # the fallback would be the same model
             logger.warning(f"[LLM] Reasoning model failed: {e}. Falling back to default.")
             return await self.complete(prompt, temperature)
 
