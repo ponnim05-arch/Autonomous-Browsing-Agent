@@ -34,7 +34,7 @@ def _create_mock_playwright():
     mock_page.is_closed = MagicMock(return_value=False)
     mock_page.url = "https://www.amazon.in/s?k=laptops"
     mock_page.title = AsyncMock(return_value="Amazon.in : laptops")
-    mock_page.accessibility.snapshot = AsyncMock(return_value={"role": "WebArea", "name": "Amazon"})
+    mock_page.aria_snapshot = AsyncMock(return_value='- heading "Amazon" [ref=e2]')
     mock_page.screenshot = AsyncMock()
     mock_page.goto = AsyncMock()
     mock_page.evaluate = AsyncMock()

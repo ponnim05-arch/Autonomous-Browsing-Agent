@@ -37,6 +37,7 @@ except ImportError:
 
 from ..config import AgentConfig, default_config
 from ..models import ActionObject
+from ..utils.aria_snapshot import REF_PATTERN, capture_tree
 
 logger = logging.getLogger(__name__)
 
@@ -1658,6 +1659,18 @@ class BrowserExecutor:
         if not page or page.is_closed():
             return None
 
+        # 0. An element ID from the page snapshot names exactly one element.
+        #    Never cached or fuzzy-matched: after a page change it must fail.
+        ref = REF_PATTERN.match(selector.strip())
+        if ref:
+            try:
+                el = page.locator(f"aria-ref={ref[1]}")
+                await el.wait_for(state="visible", timeout=min(timeout, 2000))
+                return el
+            except Exception:
+                logger.warning(f"[M5] Element ID '{ref[1]}' is not on the current page")
+                return None
+
         # 1. Check cache first
         if selector in self._selector_cache:
             cached = self._selector_cache[selector]
@@ -2264,7 +2277,7 @@ class BrowserExecutor:
 
         try:
             # STEP: fresh snapshot of the actual page
-            snapshot = await page.accessibility.snapshot() or {}
+            snapshot = await capture_tree(page)
             elements = prune_accessibility_tree(snapshot, max_elements=50)
             if not elements:
                 return None
@@ -2778,9 +2791,9 @@ Output ONLY valid JSON:
         acc_tree = {}
         if page and not page.is_closed():
             try:
-                acc_tree = await page.accessibility.snapshot() or {}
+                acc_tree = await capture_tree(page)
             except Exception as acc_err:
-                logger.debug(f"[M5] Accessibility snapshot failed: {acc_err}")
+                logger.warning(f"[M5] Page snapshot failed, agent cannot see elements: {acc_err}")
                 acc_tree = {}
 
         # Automated product/link extraction on result pages

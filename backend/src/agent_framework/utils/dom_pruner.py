@@ -40,25 +40,28 @@ def prune_accessibility_tree(
     max_elements: int = 200,
 ) -> list[InteractiveElement]:
     """
-    Flatten and prune a Playwright accessibility tree snapshot.
+    Flatten and prune a page snapshot tree.
 
     Args:
-        tree: Raw accessibility tree dict from Playwright's
-              `page.accessibility.snapshot()`.
+        tree: Node tree from `aria_snapshot.capture_tree()`.
         max_elements: Maximum number of elements to return.
 
     Returns:
-        List of InteractiveElement objects with stable e{n} IDs.
+        List of InteractiveElement objects. IDs are Playwright's element refs
+        when the tree has them, otherwise sequential e{n}.
     """
     flat: list[InteractiveElement] = []
     _walk(tree, flat)
 
+    # An element without a ref cannot be acted on in a tree that has refs
+    if any(el.id for el in flat):
+        flat = [el for el in flat if el.id]
+
     # Truncate
     flat = flat[:max_elements]
 
-    # Assign stable IDs
     for idx, el in enumerate(flat, start=1):
-        el.id = f"e{idx}"
+        el.id = el.id or f"e{idx}"
 
     return flat
 
@@ -74,7 +77,7 @@ def _walk(node: dict[str, Any], result: list[InteractiveElement]) -> None:
     if role in INTERACTIVE_ROLES and name:
         result.append(
             InteractiveElement(
-                id="",  # assigned after pruning
+                id=node.get("ref") or "",
                 role=role,
                 label=str(name).strip()[:120],  # truncate very long labels
                 visible=not node.get("hidden", False),
