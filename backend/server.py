@@ -82,15 +82,10 @@ from agent_framework.modules.page_observer import PageObserver
 from agent_framework.modules.repair_engine import RepairEngine
 from agent_framework.modules.state_manager import StateManager
 from agent_framework.modules.strategy_selector import StrategySelector
-from agent_framework.system_automation import (
-    AppIntent,
-    FilesystemIntent,
-    SystemAutomationRouter,
-    detect_app_intent,
-    detect_filesystem_intent,
-    get_system_router,
-)
-from agent_framework.system_automation.app_launcher import launch_and_type
+from agent_framework.system_automation import get_system_router, windows
+from agent_framework.system_automation.computer import Computer
+from agent_framework.system_automation.computer_agent import Result, Step, describe, on_computer, work
+from agent_framework.system_automation.understanding import Task, understand
 from agent_framework.modules.task_decomposer import TaskDecomposer
 from agent_framework.modules.unified_planner import ExecutionPlan, PlannedStep, UnifiedPlanner
 from agent_framework.modules.verifier import Verifier
@@ -153,6 +148,8 @@ class ConnectionManager:
         self.run_outcomes: Dict[str, Dict[str, Any]] = {}
         # Why the server itself stopped a run. It wins over the errors that causes.
         self.stop_reasons: Dict[str, str] = {}
+        # What a run is waiting to be allowed: (question id, question, answer)
+        self.questions: Dict[str, tuple] = {}
 
     async def connect(self, run_id: str, websocket: WebSocket):
         await websocket.accept()
@@ -183,6 +180,20 @@ class ConnectionManager:
                         "run_id": run_id,
                         "timestamp": time.time(),
                         "data": self.run_states[run_id],
+                    })
+                )
+            except Exception:
+                pass
+
+        if run_id in self.questions:
+            question_id, question, _ = self.questions[run_id]
+            try:
+                await websocket.send_text(
+                    json.dumps({
+                        "type": "confirm_request",
+                        "run_id": run_id,
+                        "timestamp": time.time(),
+                        "data": {"id": question_id, "question": question},
                     })
                 )
             except Exception:
@@ -413,6 +424,7 @@ async def get_config():
         "browser_mode": cfg.browser_mode,
         "browser_type": cfg.browser_type,
         "browser_is_remote": IS_SERVER,
+        "can_use_computer": can_use_computer(),
         "storage_backend": cfg.storage_backend,
         "available_strategies": [
             {"id": "plan_then_execute", "name": "Plan-then-Execute", "badge": "⚡ Ultra Fast", "desc": "1-shot plan generation with direct execution and checkpoints"},
@@ -735,10 +747,17 @@ async def generate_plan(req: PlanRequest):
     cfg.experiment_strategy = req.strategy
 
     try:
+        counted = MetricsCollector()
+        usage_collector.set(counted)
+        task = await _understand(req.goal, None, cfg)
+        if task.place == "computer":
+            return {"place": "computer", "tokens": counted.metrics.total_tokens, "steps": _parts_as_steps(task)}
+
         planner = UnifiedPlanner(cfg)
-        plan, tokens = await planner.plan(req.goal)
+        plan, _ = await planner.plan(req.goal)
         return {
-            "tokens": tokens,
+            "place": "browser",
+            "tokens": counted.metrics.total_tokens,
             "domain": plan.domain,
             "task_type": plan.task_type,
             "steps": [
@@ -1370,6 +1389,8 @@ async def agent_websocket(websocket: WebSocket, run_id: str):
                 if act == "stop":
                     if run_id in ws_manager.run_cancel_events:
                         ws_manager.run_cancel_events[run_id].set()
+                elif act == "confirm":
+                    answer_question(run_id, parsed.get("id"), parsed.get("allowed") is True)
                 elif act == "interact":
                     browser = ws_manager.active_browsers.get(run_id)
                     if browser:
@@ -1811,334 +1832,131 @@ async def _execute_agentic_run(
         )
 
 
-# ── Desktop App Run Path (local system add-on) ────────────────────────────────
+# ── Tasks on this computer ────────────────────────────────────────────────────
 
-def _app_plan_steps(intent: AppIntent) -> list[dict]:
-    """Build the unified plan payload for a desktop-app task."""
-    steps = [{"action": "launch_app", "target": intent.app, "value": "",
-              "checkpoint": not intent.text,
-              "description": f"Launch {intent.app} on this computer (no browser)"}]
-    if intent.text:
-        steps.append({"action": "type_into_app", "target": intent.app,
-                      "value": intent.text, "checkpoint": True,
-                      "description": f"Type '{intent.text}' into {intent.app}"})
-    return steps
+ANSWER_SECONDS = 300
+_computer_in_use = asyncio.Lock()  # there is only one screen, mouse and keyboard
+
+NO_COMPUTER_MESSAGE = (
+    "This task needs your own computer, and this server cannot reach it. "
+    "Install the Windows app from the project's GitHub releases and run the task there."
+)
 
 
-async def _execute_app_run(
+def can_use_computer() -> bool:
+    return windows.AVAILABLE and not IS_SERVER
+
+
+def answer_question(run_id: str, question_id: str, allowed: bool) -> None:
+    """The user pressed Allow or Don't allow."""
+    waiting = ws_manager.questions.get(run_id)
+    if waiting and waiting[0] == question_id and not waiting[2].done():
+        waiting[2].set_result(allowed)
+
+
+async def _ask_user(run_id: str, question: str, cancel_event: asyncio.Event, computer: Computer) -> bool:
+    """Ask in the app and wait. No answer, or a stopped run, means no."""
+    question_id = uuid.uuid4().hex
+    answer = asyncio.get_running_loop().create_future()
+    ws_manager.questions[run_id] = (question_id, question, answer)
+    await ws_manager.broadcast(run_id, "confirm_request", {"id": question_id, "question": question})
+    await on_computer(computer.desktop.show_own_window)
+    stopped = asyncio.create_task(cancel_event.wait())
+    try:
+        await asyncio.wait({answer, stopped}, timeout=ANSWER_SECONDS, return_when=asyncio.FIRST_COMPLETED)
+        return answer.done() and answer.result() is True
+    finally:
+        stopped.cancel()
+        ws_manager.questions.pop(run_id, None)
+        await ws_manager.broadcast(run_id, "confirm_closed", {"id": question_id})
+
+
+async def _understand(goal: str, plan: Optional[Dict[str, Any]], config: AgentConfig) -> Task:
+    """What the task asks for, or what its previewed plan already said."""
+    if plan and (plan.get("steps") or plan.get("place") != "computer"):
+        return Task(plan.get("place", "browser"), [s.get("description") or "" for s in plan.get("steps", [])], goal)
+    return await understand(goal, LLMClient(config), windows.is_app)
+
+
+def _parts_as_steps(task: Task) -> List[Dict[str, Any]]:
+    return [{"action": "part", "selector": None, "target": None, "value": None, "checkpoint": False,
+             "description": part} for part in task.parts]
+
+
+async def _execute_computer_run(
     run_id: str,
-    goal: str,
-    intent: AppIntent,
+    task: Task,
     config: AgentConfig,
     exp_logger: ExperimentLogger,
     metrics: MetricsCollector,
     cancel_event: asyncio.Event,
 ):
-    """Serve a desktop-app task entirely with the local launcher (no browser)."""
-    router = get_system_router()
-    steps_data = _app_plan_steps(intent)
-    total_steps = len(steps_data)
+    """Do a task with the files, apps and settings of this computer."""
+    steps_data = _parts_as_steps(task)
+    total = len(steps_data)
+    ws_manager.run_plans[run_id] = {"steps": steps_data, "total_steps": total, "place": "computer"}
+    await ws_manager.broadcast(run_id, "plan_ready", ws_manager.run_plans[run_id])
+    part = 0
 
-    ws_manager.run_plans[run_id] = {"steps": steps_data, "total_steps": total_steps}
-    await ws_manager.broadcast(run_id, "plan_ready", {"steps": steps_data, "total_steps": total_steps})
-    await ws_manager.broadcast(run_id, "status", {
-        "message": f"🖥️ Launching {intent.app} on this system (browser not needed)..."})
+    async def begin(number: int) -> None:
+        nonlocal part
+        part = number
+        ws_manager.run_states[run_id] = {
+            "step_index": part, "total_steps": total, "action": "part", "description": task.parts[part]}
+        await ws_manager.broadcast(run_id, "step_start", ws_manager.run_states[run_id])
 
-    t0 = time.time()
-    tool = "launch_and_type" if intent.text else "launch_app"
-    args: Dict[str, Any] = {"alias": intent.app}
-    if intent.text:
-        args["text"] = intent.text
-
-    success = False
-    error: str | None = None
-
-    if cancel_event.is_set():
-        await ws_manager.broadcast(run_id, "status", {"message": "Run cancelled by user."})
-        return
-
-    for step in steps_data:
-        await ws_manager.broadcast(run_id, "step_start", {
-            "step_index": steps_data.index(step), "total_steps": total_steps,
-            "action": step["action"], "description": step["description"],
-            "selector": None, "value": step["value"],
-        })
-
-    # launch_and_type covers both plan steps in a single OS call (never launch twice).
-    op = await asyncio.to_thread(router.execute_tool, tool, args)
-    success = op.get("success", False)
-    error = op.get("error")
-    for idx in range(total_steps):
-        await ws_manager.broadcast(run_id, "step_completed", {
-            "step_index": idx, "total_steps": total_steps, "success": success,
-            "error": error, "url": None, "title": intent.app,
-            "screenshot": None, "screenshot_base64": None,
-            "duration_ms": int((time.time() - t0) * 1000),
-            "extracted_items": [], "strategy": "desktop_app",
-        })
-        if not success:
-            break
-
-    status = "success" if success else "failed"
-    if success:
-        message = f"🎉 Launched {intent.app}" + (f" and typed '{intent.text}'" if intent.text else "")
-    else:
-        message = f"❌ Could not complete {intent.app} task: {error}"
-
-    try:
-        await exp_logger.end_run(run_id=run_id, status=status,
-                                 total_actions=total_steps, total_retries=0, total_tokens=0,
-                                 completion_time_sec=time.time() - t0)
-    except Exception as e:
-        logger.warning(f"[Run {run_id}] Could not end run row: {e}")
-
-    await ws_manager.broadcast(run_id, "run_finished", {
-        "status": status,
-        "summary": {"total_actions": total_steps, "engine": "desktop_app"},
-        "message": message,
-        "final_url": None,
-        "final_title": intent.app,
-        "final_screenshot": None,
-        "final_screenshot_base64": None,
-        "steps_succeeded": total_steps if status == "success" else max(0, total_steps - 1),
-        "steps_failed": 0 if status == "success" else 1,
-        "total_steps": total_steps,
-        "steps": steps_data,
-    })
-
-
-# ── Filesystem Run Path (local system add-on) ─────────────────────────────────
-
-def _filesystem_plan_steps(intent: FilesystemIntent) -> list[dict]:
-    """Build the unified plan payload for a filesystem task."""
-    desc = f"Search approved local folders"
-    if intent.category:
-        desc += f" for {intent.category} files"
-    if intent.query:
-        desc += f" matching '{intent.query}'"
-    steps = [{"action": "search_local_files", "target": "", "value": intent.query,
-              "checkpoint": False, "description": desc}]
-    if intent.action == "open_folder":
-        steps = [{"action": "open_local_folder", "target": "", "value": intent.folder_scope or "",
-                  "checkpoint": True,
-                  "description": f"Open folder in Explorer"}]
-    elif intent.action in ("open", "reveal"):
-        verb = "Open" if intent.action == "open" else "Show in Explorer"
-        steps.append({"action": f"{intent.action}_local_file", "target": "", "value": "",
-                      "checkpoint": True, "description": f"{verb} the matching file"})
-    else:
-        steps[-1]["checkpoint"] = True
-    return steps
-
-
-async def _execute_filesystem_run(
-    run_id: str,
-    goal: str,
-    intent: FilesystemIntent,
-    config: AgentConfig,
-    exp_logger: ExperimentLogger,
-    metrics: MetricsCollector,
-    cancel_event: asyncio.Event,
-):
-    """Serve a filesystem task entirely with the local system engine (no browser)."""
-    router = get_system_router()
-    steps_data = _filesystem_plan_steps(intent)
-    total_steps = len(steps_data)
-
-    ws_manager.run_plans[run_id] = {"steps": steps_data, "total_steps": total_steps}
-    await ws_manager.broadcast(run_id, "plan_ready", {"steps": steps_data, "total_steps": total_steps})
-    await ws_manager.broadcast(run_id, "status", {"message": "🔍 Searching local files..."})
-
-    search_args: Dict[str, Any] = {
-        "query": intent.query,
-        "limit": intent.limit,
-    }
-    if intent.category:
-        search_args["category"] = intent.category
-    if intent.folder_scope:
-        search_args["folder_scope"] = intent.folder_scope
-
-    t0 = time.time()
-
-    # Direct folder-open task ("open my downloads") — no search needed.
-    if intent.action == "open_folder":
-        await ws_manager.broadcast(run_id, "step_start", {
-            "step_index": 0, "total_steps": 1, "action": "open_local_folder",
-            "description": f"Open {intent.folder_scope} in Explorer",
-            "selector": None, "value": intent.folder_scope,
-        })
-        op = await asyncio.to_thread(
-            router.execute_tool, "open_local_folder", {"path": intent.folder_scope}
+    async def report(step: Step) -> None:
+        if step.part - 1 > part:
+            await begin(step.part - 1)
+        words = describe(step.tool, step.args, step.result)
+        metrics.record_browser_action(step.tool, success=step.ok, duration_ms=step.seconds * 1000)
+        await ws_manager.broadcast(run_id, "status", {"message": words if step.ok else f"{words}: {step.result[:300]}"})
+        await exp_logger.log_step(
+            run_id=run_id, step_index=metrics.metrics.total_actions - 1, sub_task_type="computer", prompt_used="",
+            action=ActionObject(action="computer", value=words),
+            verification=VerificationResult(status="success" if step.ok else "failure", reason=step.result[:300]),
+            duration_ms=int(step.seconds * 1000),
         )
-        success = op.get("success", False)
-        await ws_manager.broadcast(run_id, "step_completed", {
-            "step_index": 0, "total_steps": 1, "success": success,
-            "error": op.get("error"), "url": None, "title": intent.folder_scope,
-            "screenshot": None, "screenshot_base64": None,
-            "duration_ms": int((time.time() - t0) * 1000),
-            "extracted_items": [], "strategy": "filesystem",
-        })
         try:
-            await exp_logger.end_run(run_id=run_id, status="success" if success else "failed",
-                                     total_actions=1, total_retries=0, total_tokens=0,
-                                     completion_time_sec=time.time() - t0)
-        except Exception:
-            pass
-        await ws_manager.broadcast(run_id, "run_finished", {
-            "status": "success" if success else "failed",
-            "summary": {"total_actions": 1, "engine": "filesystem"},
-            "message": f"🎉 Opened folder {intent.folder_scope}" if success
-                       else f"❌ Could not open folder: {op.get('error')}",
-            "final_url": None, "final_title": intent.folder_scope,
-            "final_screenshot": None, "final_screenshot_base64": None,
-            "steps_succeeded": 1 if success else 0, "steps_failed": 0 if success else 1,
-            "total_steps": 1, "steps": steps_data,
-        })
-        return
-
-    try:
-        search_result = await asyncio.to_thread(router.execute_tool, "search_local_files", search_args)
-    except Exception as e:
-        logger.error(f"[Run {run_id}] Filesystem search failed: {e}", exc_info=True)
-        await ws_manager.broadcast(run_id, "run_finished", {
-            "status": "failed", "error": str(e), "message": f"❌ Local file search failed: {e}",
-        })
-        try:
-            await exp_logger.end_run(run_id=run_id, status="failed", total_actions=1,
-                                     total_retries=0, total_tokens=0,
-                                     completion_time_sec=time.time() - t0)
-        except Exception:
-            pass
-        return
-
-    if cancel_event.is_set():
-        await ws_manager.broadcast(run_id, "status", {"message": "Run cancelled by user."})
-        return
-
-    results: List[Dict[str, Any]] = search_result.get("results", [])
-    scanned = search_result.get("scanned_files", 0)
-    matched = search_result.get("total_matched", len(results))
-
-    await ws_manager.broadcast(run_id, "step_completed", {
-        "step_index": 0,
-        "total_steps": total_steps,
-        "success": True,
-        "error": None,
-        "url": None,
-        "title": "Local file search",
-        "screenshot": None,
-        "screenshot_base64": None,
-        "duration_ms": search_result.get("duration_ms", 0),
-        "extracted_items": [
-            {"name": r.get("name"), "path": r.get("path"), "category": r.get("category")}
-            for r in results
-        ],
-        "strategy": "filesystem",
-    })
-    await ws_manager.broadcast(run_id, "file_results", {
-        "query": intent.query,
-        "category": intent.category,
-        "total_matched": matched,
-        "scanned_files": scanned,
-        "results": results,
-    })
-
-    status = "success"
-    message: str
-    follow_up_payload: Dict[str, Any] = {}
-
-    if not results:
-        status = "success"
-        scope = intent.folder_scope or ", ".join(str(r) for r in router.permissions.roots)
-        message = (
-            f"❌ No matching files found in approved folders ({scope}). "
-            "Add more approved roots in permissions if the file lives elsewhere."
-        )
-    elif intent.action in ("open", "reveal") and len(results) >= 1:
-        tool = "open_local_file" if intent.action == "open" else "reveal_file_in_explorer"
-        chosen = results[0]
-        verb = "Opened" if intent.action == "open" else "Revealed in Explorer"
-        if len(results) > 1:
-            top_score = results[0].get("match_score", 0)
-            second_score = results[1].get("match_score", 0)
-            ambiguous = len(results) > 1 and abs(top_score - second_score) < 0.15
-            if ambiguous:
-                message = (
-                    f"⚠️ Found {matched} matching files — top candidates: "
-                    + "; ".join(r.get("name", "") for r in results[:5])
-                    + ". Tell me which one to open."
-                )
-            else:
-                op = await asyncio.to_thread(router.execute_tool, tool, {"path": chosen["path"]})
-                follow_up_payload = {"step_index": 1, "total_steps": total_steps,
-                                     "success": op.get("success", False),
-                                     "error": op.get("error"),
-                                     "url": None, "title": chosen.get("name"),
-                                     "screenshot": None, "screenshot_base64": None,
-                                     "duration_ms": 0, "extracted_items": [],
-                                     "strategy": "filesystem"}
-                await ws_manager.broadcast(run_id, "step_start", {
-                    "step_index": 1, "total_steps": total_steps,
-                    "action": tool, "description": f"{verb} {chosen.get('name')}",
-                    "selector": None, "value": chosen.get("path"),
-                })
-                await ws_manager.broadcast(run_id, "step_completed", follow_up_payload)
-                if op.get("success"):
-                    message = f"🎉 {verb} {chosen.get('name')} ({chosen.get('path')})"
-                else:
-                    status = "failed"
-                    message = f"❌ Could not {intent.action} file: {op.get('error')}"
+            picture = await asyncio.to_thread(computer.desktop.screenshot)
+        except Exception as e:  # a locked screen cannot be shown
+            logger.debug(f"[Run {run_id}] No picture of the screen: {e}")
         else:
-            op = await asyncio.to_thread(router.execute_tool, tool, {"path": chosen["path"]})
-            await ws_manager.broadcast(run_id, "step_start", {
-                "step_index": 1, "total_steps": total_steps,
-                "action": tool, "description": f"{verb} {chosen.get('name')}",
-                "selector": None, "value": chosen.get("path"),
-            })
-            await ws_manager.broadcast(run_id, "step_completed", {
-                "step_index": 1, "total_steps": total_steps,
-                "success": op.get("success", False), "error": op.get("error"),
-                "url": None, "title": chosen.get("name"),
-                "screenshot": None, "screenshot_base64": None,
-                "duration_ms": 0, "extracted_items": [],
-                "strategy": "filesystem",
-            })
-            if op.get("success"):
-                message = f"🎉 {verb} {chosen.get('name')} ({chosen.get('path')})"
-            else:
-                status = "failed"
-                message = f"❌ Could not {intent.action} file: {op.get('error')}"
+            await ws_manager.broadcast(run_id, "viewport_frame", {
+                "frame": "data:image/jpeg;base64," + base64.b64encode(picture).decode(), "title": "This computer"})
+
+    if not can_use_computer():
+        result = Result("failed", NO_COMPUTER_MESSAGE)
+    elif _computer_in_use.locked():
+        result = Result("failed", "Another task is using this computer. Wait until it has ended.")
     else:
-        listing = "; ".join(r.get("name", "") for r in results[:5])
-        message = (
-            f"🎉 Found {matched} matching file(s) — top results: {listing}. "
-            "Ask me to open any of them, or use Show in Explorer."
-        )
+        async with _computer_in_use:
+            await begin(0)
+            computer = await on_computer(lambda: Computer(task.goal))
+            result = await work(
+                task, computer, LLMClient(config), report=report, stopped=cancel_event.is_set,
+                ask=lambda question: _ask_user(run_id, question, cancel_event, computer),
+            )
 
-    try:
-        await exp_logger.end_run(
-            run_id=run_id,
-            status=status,
-            total_actions=total_steps,
-            total_retries=0,
-            total_tokens=0,
-            completion_time_sec=time.time() - t0,
-        )
-    except Exception as e:
-        logger.warning(f"[Run {run_id}] Could not end run row: {e}")
-
+    if result.status == "cancelled":
+        await ws_manager.broadcast(run_id, "status", {"message": result.message})
+        await _end_cancelled_run(run_id, exp_logger, metrics)
+        return
+    for i, step in enumerate(steps_data):
+        step["done"] = result.status == "success" or (result.status == "partial" and i < part)
+    if result.status == "partial" and total > 1 and part == 0:
+        steps_data[0]["done"] = True
+    metrics.stop()
+    m = metrics.metrics
+    await exp_logger.end_run(
+        run_id=run_id, status=result.status, total_actions=m.total_actions, total_retries=m.failed_actions,
+        total_tokens=m.total_tokens, completion_time_sec=m.total_time_sec,
+    )
     await ws_manager.broadcast(run_id, "run_finished", {
-        "status": status,
-        "summary": {"total_actions": total_steps, "engine": "filesystem"},
-        "message": message,
-        "final_url": None,
-        "final_title": "Local filesystem",
-        "final_screenshot": None,
-        "final_screenshot_base64": None,
-        "steps_succeeded": total_steps if status == "success" else max(0, total_steps - 1),
-        "steps_failed": 0 if status == "success" else 1,
-        "total_steps": total_steps,
-        "steps": steps_data,
+        "status": result.status, "message": result.message, "summary": metrics.summary(), "place": "computer",
+        "steps": steps_data, "total_steps": total,
+        "steps_succeeded": sum(step["done"] for step in steps_data),
+        "steps_failed": sum(not step["done"] for step in steps_data),
     })
 
 
@@ -2166,38 +1984,6 @@ async def execute_agent_run(
     verifier = Verifier(config)
     state_mgr = StateManager()
 
-    # Local filesystem tasks (e.g. "find all movies on my laptop") are served
-    # by the system_automation engine — no browser is started for them.
-    fs_intent = detect_filesystem_intent(goal)
-    if fs_intent.matched:
-        await _execute_filesystem_run(
-            run_id=run_id,
-            goal=goal,
-            intent=fs_intent,
-            config=config,
-            exp_logger=exp_logger,
-            metrics=metrics,
-            cancel_event=cancel_event,
-        )
-        return
-
-    # Desktop-app tasks (e.g. "open notepad and type hello") belong to the OS
-    # launcher engine — the browser must NOT be started for them.
-    app_intent = detect_app_intent(goal)
-    if app_intent.matched:
-        await _execute_app_run(
-            run_id=run_id,
-            goal=goal,
-            intent=app_intent,
-            config=config,
-            exp_logger=exp_logger,
-            metrics=metrics,
-            cancel_event=cancel_event,
-        )
-        return
-
-    await ws_manager.broadcast(run_id, "status", {"message": f"Initializing browser ({config.browser_mode} mode)..."})
-
     def status_cb(event: str, message: str, url: Optional[str] = None):
         asyncio.create_task(
             ws_manager.broadcast(run_id, "browser_event", {"event": event, "message": message, "url": url})
@@ -2207,6 +1993,16 @@ async def execute_agent_run(
     screenshot_base64 = None
 
     try:
+        await ws_manager.broadcast(run_id, "status", {"message": "Reading the task"})
+        task = await _understand(goal, plan_dict, config)
+        if task.place == "computer":
+            if plan_dict and isinstance(plan_dict.get("tokens"), int):
+                metrics.record_llm_call("default", tokens=plan_dict["tokens"], phase="plan")
+            await _execute_computer_run(run_id, task, config, exp_logger, metrics, cancel_event)
+            return
+
+        await ws_manager.broadcast(run_id, "status", {"message": f"Initializing browser ({config.browser_mode} mode)..."})
+
         # Non-plan strategies run the full agentic pipeline (M1→M9)
         if strategy in AGENTIC_STRATEGIES:
             await _execute_agentic_run(

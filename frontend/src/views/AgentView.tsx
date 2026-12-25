@@ -19,6 +19,8 @@ interface AgentViewProps {
   strategy: string;
   status: "idle" | "running" | "completed" | "error";
   outcome: RunOutcome | null;
+  /** Where the task is done; null until the server has read it */
+  place: "browser" | "computer" | null;
   currentUrl: string | null;
   pageTitle: string | null;
   currentScreenshot: string | null;
@@ -52,6 +54,7 @@ export const AgentView: React.FC<AgentViewProps> = ({
   strategy,
   status,
   outcome,
+  place,
   currentUrl,
   pageTitle,
   currentScreenshot,
@@ -78,7 +81,9 @@ export const AgentView: React.FC<AgentViewProps> = ({
   const url = previewUrl || (currentUrl === "about:blank" ? null : currentUrl);
   const videoId = youTubeId(url);
   const isRunning = status === "running";
-  const controlling = isRunning && takeControl && Boolean(onSendInteraction);
+  const onComputer = place === "computer";
+  const canControl = isRunning && !onComputer && Boolean(onSendInteraction);
+  const controlling = canControl && takeControl;
 
   useEffect(() => setImageFailed(false), [currentScreenshot]);
 
@@ -90,7 +95,7 @@ export const AgentView: React.FC<AgentViewProps> = ({
     setRelatedVideos([]);
     setPreviewUrl(null);
     setShowVideo(false);
-    if (!goal?.trim()) return;
+    if (!goal?.trim() || place !== "browser") return;
     let current = true;
     apiFetch(`/api/related-videos?query=${encodeURIComponent(goal.trim())}`)
       .then((res) => (res.ok ? res.json() : []))
@@ -99,7 +104,7 @@ export const AgentView: React.FC<AgentViewProps> = ({
     return () => {
       current = false;
     };
-  }, [goal, runId]);
+  }, [goal, runId, place]);
 
   // Opens the page the agent ended on in a new tab
   useEffect(() => {
@@ -121,7 +126,7 @@ export const AgentView: React.FC<AgentViewProps> = ({
     return (
       <div className="mx-auto flex max-w-md flex-col items-center px-4 pt-[22vh] text-center">
         <h1 className="text-2xl font-medium tracking-tight">Nothing is running</h1>
-        <p className="mt-2 text-muted">Give the agent a task and you can watch its browser here.</p>
+        <p className="mt-2 text-muted">Give the agent a task and you can watch it work here.</p>
         <Button className="mt-6" onClick={onNavigateHome}>
           New task
         </Button>
@@ -149,7 +154,7 @@ export const AgentView: React.FC<AgentViewProps> = ({
           <h1 className="text-xl font-medium tracking-tight text-pretty break-words">{goal}</h1>
           <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted">
             <Status tone={state.tone} label={state.label} />
-            <span>{strategyName(strategy)}</span>
+            <span>{onComputer ? "On this computer" : strategyName(strategy)}</span>
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-2">
@@ -194,11 +199,11 @@ export const AgentView: React.FC<AgentViewProps> = ({
       )}
 
       <div className="mt-6 grid gap-8 lg:grid-cols-[minmax(0,1fr)_19rem]">
-        {/* The agent's browser */}
+        {/* The agent's browser, or this computer's screen */}
         <section className="stage self-start overflow-hidden rounded-[20px] border border-line-strong bg-surface shadow-lift">
           <div className="flex h-13 items-center gap-1 px-3">
             <span className="min-w-0 flex-1 truncate rounded-full bg-raised px-4 py-1.5 text-sm select-all" title={url ?? undefined}>
-              {url || <span className="text-muted">No page open yet</span>}
+              {url || <span className="text-muted">{onComputer ? "Your screen after each action" : "No page open yet"}</span>}
             </span>
             {url && (
               <>
@@ -211,7 +216,7 @@ export const AgentView: React.FC<AgentViewProps> = ({
               </>
             )}
             {currentScreenshot && (
-              <Button variant="ghost" size="icon" onClick={() => setZoomed(true)} aria-label="Enlarge the page" title="Enlarge the page">
+              <Button variant="ghost" size="icon" onClick={() => setZoomed(true)} aria-label="Enlarge the picture" title="Enlarge the picture">
                 <Maximize2 className="size-4" />
               </Button>
             )}
@@ -243,7 +248,7 @@ export const AgentView: React.FC<AgentViewProps> = ({
             ) : currentScreenshot && !imageFailed ? (
               <img
                 src={currentScreenshot}
-                alt={pageTitle ? `The agent's browser showing ${pageTitle}` : "The agent's browser"}
+                alt={onComputer ? "The agent's view of this computer" : pageTitle ? `The agent's browser showing ${pageTitle}` : "The agent's browser"}
                 className={cn("size-full object-contain object-top", controlling ? "cursor-crosshair" : "cursor-zoom-in")}
                 onClick={(e) => {
                   if (!controlling || !onSendInteraction) return setZoomed(true);
@@ -262,17 +267,23 @@ export const AgentView: React.FC<AgentViewProps> = ({
             ) : (
               <p className="flex size-full items-center justify-center px-6 text-center text-muted">
                 {imageFailed
-                  ? "This picture of the page could not be loaded."
+                  ? "This picture could not be loaded."
                   : isRunning
-                    ? "Opening the browser…"
-                    : "This run did not open a page."}
+                    ? place === null
+                      ? "Reading the task…"
+                      : onComputer
+                        ? "Starting on this computer…"
+                        : "Opening the browser…"
+                    : onComputer
+                      ? "There is no picture of this run."
+                      : "This run did not open a page."}
               </p>
             )}
           </div>
 
-          {(videoId || (isRunning && onSendInteraction)) && (
+          {(videoId || canControl) && (
             <div className="flex flex-wrap items-center gap-2 border-t border-line px-3 py-2">
-              {isRunning && onSendInteraction && (
+              {canControl && (
                 <Button
                   variant={takeControl ? "primary" : "ghost"}
                   size="sm"
@@ -299,7 +310,7 @@ export const AgentView: React.FC<AgentViewProps> = ({
             {steps.length > 0 ? (
               <ol className="mt-3 space-y-3 lg:max-h-[26rem] lg:overflow-y-auto">
                 {steps.map((step, i) => {
-                  const done = i < currentStepIndex || status === "completed";
+                  const done = step.done ?? (i < currentStepIndex || status === "completed");
                   const current = i === currentStepIndex && isRunning;
                   return (
                     <li key={i} aria-current={current ? "step" : undefined} className="flex gap-3 text-sm leading-relaxed">

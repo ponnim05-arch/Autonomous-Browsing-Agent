@@ -76,6 +76,8 @@ export const InspectorView: React.FC = () => {
   const status = runStatus(run?.status ?? "");
   const screenshot = details?.latest_screenshot_base64 || details?.latest_screenshot;
 
+  const onComputer = details?.steps?.[0]?.sub_task_type === "computer";
+
   return (
     <div className="mx-auto max-w-6xl px-4 pt-8 sm:px-6 sm:pt-12">
       <div className="flex items-center justify-between gap-4">
@@ -170,7 +172,7 @@ export const InspectorView: React.FC = () => {
                 <Status tone={status.tone} label={status.label} className="mt-2" />
 
                 <dl className="mt-6 grid grid-cols-2 gap-x-6 gap-y-5 border-y border-line py-5 text-sm sm:grid-cols-5">
-                  <Fact label="Strategy">{strategyName(run.strategy)}</Fact>
+                  <Fact label={onComputer ? "Where" : "Strategy"}>{onComputer ? "On this computer" : strategyName(run.strategy)}</Fact>
                   <Fact label="Time">{run.completion_time_sec ? `${run.completion_time_sec.toFixed(1)}s` : "—"}</Fact>
                   <Fact label="Steps that worked">{stats.accuracy}</Fact>
                   <Fact label="Retries">{stats.retries}</Fact>
@@ -210,6 +212,8 @@ const RunDetails = ({ details, screenshot }: { details: any; screenshot?: string
         <ol className="mt-2 divide-y divide-line">
           {steps.map((step: any, i: number) => {
             const { tone, label } = runStatus(step.verification_status);
+            const action = actionText(step.action_taken);
+            const title = step.prompt_used || (step.sub_task_type === "computer" ? action : step.sub_task_type);
             // A retried step is recorded again under the same number
             const isFirstTry = steps.findIndex((s: any) => s.step_index === step.step_index) === i;
             const fixes = isFirstTry ? repairs.filter((r: any) => r.step_index === step.step_index) : [];
@@ -219,9 +223,9 @@ const RunDetails = ({ details, screenshot }: { details: any; screenshot?: string
                 <div className="min-w-0 flex-1">
                   <p className="break-words">
                     <span className="sr-only">{label}: </span>
-                    {step.prompt_used || step.sub_task_type}
+                    {title}
                   </p>
-                  <p className="mt-1 text-sm break-words text-muted">{actionText(step.action_taken)}</p>
+                  {action !== title && <p className="mt-1 text-sm break-words text-muted">{action}</p>}
                   {step.verification_status !== "success" && step.verification_reason && (
                     <p className="mt-1 text-sm break-words text-muted">{step.verification_reason}</p>
                   )}

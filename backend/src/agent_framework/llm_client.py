@@ -14,7 +14,7 @@ import time
 from contextvars import ContextVar
 from typing import Any, Optional
 
-from tenacity import retry, stop_after_attempt, wait_exponential, retry_if_exception
+from tenacity import retry, wait_exponential, retry_if_exception
 
 from .config import AgentConfig, default_config
 
@@ -38,6 +38,27 @@ def _transient(exc: BaseException) -> bool:
     return status is None or status in (408, 409, 429) or status >= 500
 
 
+_quick_wait = wait_exponential(multiplier=1, min=2, max=10)
+_busy_wait = wait_exponential(multiplier=1, min=2, max=20)
+
+
+_BUSY = (429, 502, 503, 504)
+
+
+def _is_busy(state: Any) -> bool:
+    return getattr(state.outcome.exception(), "status_code", None) in _BUSY
+
+
+def _wait(state: Any) -> float:
+    return (_busy_wait if _is_busy(state) else _quick_wait)(state)
+
+
+def _stop(state: Any) -> bool:
+    """Three attempts. A busy provider gets ten, over about 110 seconds: NVIDIA's shared
+    models refuse some requests and take the next one a few seconds later."""
+    return state.attempt_number >= (10 if _is_busy(state) else 3)
+
+
 _PROVIDER_NAMES = {"nvidia": "NVIDIA", "deepseek": "NVIDIA", "gemini": "Google",
                    "openai": "OpenAI", "anthropic": "Anthropic"}
 
@@ -51,6 +72,9 @@ def _as_llm_error(exc: Exception, provider: str) -> LLMError:
             f"{name} refused the API key (error {status}). "
             f"Enter a working {name} key in Settings, under Model keys."
         )
+    if status in _BUSY:
+        name = _PROVIDER_NAMES.get(provider, provider)
+        return LLMError(f"{name} is busy, or got too many requests from this key. Wait a few minutes and run the task again.")
     return LLMError(str(exc))
 
 
@@ -102,7 +126,7 @@ class LLMClient:
     async def complete(self, prompt: str, temperature: Optional[float] = None) -> tuple[str, int]:
         """
         Send a prompt and return (response_text, tokens_used).
-        At most 3 attempts, with exponential backoff, on transient errors only.
+        A few attempts, with exponential backoff, on transient errors only (see _stop).
         """
         self._call_count += 1
         temp = temperature if temperature is not None else self.config.llm_temperature
@@ -211,8 +235,8 @@ class LLMClient:
         return self._nvidia_clients[resolved_api_key]
 
     @retry(
-        stop=stop_after_attempt(3),
-        wait=wait_exponential(multiplier=1, min=2, max=10),
+        stop=_stop,
+        wait=_wait,
         retry=retry_if_exception(_transient),
         reraise=True,
     )
@@ -257,8 +281,8 @@ class LLMClient:
         return text, int(tokens)
 
     @retry(
-        stop=stop_after_attempt(3),
-        wait=wait_exponential(multiplier=1, min=2, max=10),
+        stop=_stop,
+        wait=_wait,
         retry=retry_if_exception(_transient),
         reraise=True,
     )
@@ -300,8 +324,8 @@ class LLMClient:
     # ── Gemini ────────────────────────────────────────────────────
 
     @retry(
-        stop=stop_after_attempt(3),
-        wait=wait_exponential(multiplier=1, min=2, max=10),
+        stop=_stop,
+        wait=_wait,
         retry=retry_if_exception(_transient),
         reraise=True,
     )
@@ -349,8 +373,8 @@ class LLMClient:
     # ── OpenAI ────────────────────────────────────────────────────
 
     @retry(
-        stop=stop_after_attempt(3),
-        wait=wait_exponential(multiplier=1, min=2, max=10),
+        stop=_stop,
+        wait=_wait,
         retry=retry_if_exception(_transient),
         reraise=True,
     )
@@ -375,8 +399,8 @@ class LLMClient:
     # ── Anthropic ─────────────────────────────────────────────────
 
     @retry(
-        stop=stop_after_attempt(3),
-        wait=wait_exponential(multiplier=1, min=2, max=10),
+        stop=_stop,
+        wait=_wait,
         retry=retry_if_exception(_transient),
         reraise=True,
     )

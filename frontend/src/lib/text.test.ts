@@ -20,6 +20,7 @@ describe("actionText", () => {
     expect(actionText('{"action":"type","selector":"#q","value":"laptop"}')).toBe("Typed “laptop”");
     expect(actionText('{"action":"extract","selector":null,"value":"[]"}')).toBe("Read the page");
     expect(actionText('{"action":"click","selector":"e15","value":null}')).toBe("Clicked e15");
+    expect(actionText('{"action":"computer","selector":null,"value":"Open Spotify"}')).toBe("Open Spotify");
   });
 
   it("falls back to the raw text for anything it does not know", () => {

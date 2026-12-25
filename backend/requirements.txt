@@ -22,8 +22,6 @@ starlette>=0.37.0,<1.0.0
 uvicorn>=0.30.0
 websockets>=12.0
 
-# Used by the evaluator and API response serialization
-
 # ── Token Counting ────────────────────────────────────────────────
 tiktoken>=0.7.0
 
@@ -36,7 +34,8 @@ rich>=13.7.0
 
 # ── Local System Automation (filesystem + Windows desktop) ───────
 pywinauto>=0.6.8
-pyautogui>=0.9.54
+Pillow>=10.0.0
+send2trash>=1.8.3
 psutil>=5.9.0
 
 # ── Dev / Test ────────────────────────────────────────────────────

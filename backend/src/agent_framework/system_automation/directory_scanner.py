@@ -15,9 +15,11 @@ from typing import Callable, Iterator
 from .file_classifier import extension_category
 from .file_metadata import file_metadata
 
+# In lower case. Windows' own folders hold more files than a whole search may read.
 SKIP_DIR_NAMES = {
-    "$RECYCLE.BIN", "System Volume Information", "node_modules",
+    "$recycle.bin", "system volume information", "node_modules",
     "__pycache__", ".git", ".venv", "venv", ".hg", ".svn",
+    "windows", "program files", "program files (x86)", "programdata", "appdata",
 }
 
 
@@ -64,7 +66,7 @@ def _walk(base: Path, current: Path, depth: int, max_depth: int, _scanned_fn) ->
                         }
                         yield meta
                     elif entry.is_dir():
-                        if entry.name.upper() in SKIP_DIR_NAMES:
+                        if entry.name.lower() in SKIP_DIR_NAMES:
                             continue
                         yield from _walk(base, Path(entry.path), depth + 1, max_depth, _scanned_fn)
                 except (OSError, PermissionError):
