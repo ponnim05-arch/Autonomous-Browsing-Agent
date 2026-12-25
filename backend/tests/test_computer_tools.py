@@ -14,13 +14,16 @@ class Desktop:
 
     def __init__(self):
         self.done, self.window = [], {"title": "Untitled - Notepad", "process": "notepad.exe", "own": False}
-        self.controls = {1: "Play", 2: "Delete forever", 3: "Send"}
+        self.controls = {1: "Play", 2: "Delete forever", 3: "Send", 4: "Search"}
 
     def current(self):
         return self.window
 
     def control_name(self, number):
         return self.controls[number]
+
+    def is_field(self, number):
+        return self.controls[number] == "Search"
 
     def __getattr__(self, name):
         def record(*args, **kwargs):
@@ -212,6 +215,15 @@ def test_risky_buttons_ask(pc, number, asks):
         _asks(pc, "click", {"number": str(number)})
     else:
         pc.run("click", {"number": str(number)})
+
+
+def test_typing_never_presses_a_button_first(pc):
+    """ "Type 45*12= into number 1" pressed the button One first, and 145 times 12 was reported as the answer."""
+    with pytest.raises(ToolError, match="Play.*not a text field"):
+        pc.run("type_text", {"number": "1", "text": "45*12="})
+    assert pc.desktop.done == []
+    pc.run("type_text", {"number": "4", "text": "hello"})
+    assert pc.desktop.done == [("type_text", "hello", 4)]
 
 
 def test_typing_into_a_terminal_counts_as_a_command(pc):

@@ -378,7 +378,7 @@ class Desktop:
                 if not element.CachedIsEnabled:
                     text += " (cannot be used now)"
                 seen.add(name)
-                items.append({"text": text, "clickable": True, "name": name or kind, "x": (box.left + box.right) // 2,
+                items.append({"text": text, "clickable": True, "name": name or kind, "kind": kind, "x": (box.left + box.right) // 2,
                               "y": (box.top + box.bottom) // 2, "row": kind in ("ListItem", "DataItem", "TreeItem")})
         # A long list must not push out the box or button below it
         room = max(_MAX_ITEMS - sum(not item["row"] for item in items), 30)
@@ -389,6 +389,11 @@ class Desktop:
         if number not in self.controls:
             raise self._fail(f"There is no number {number} in the window. Read the window again.")
         return self.controls[number]["name"]
+
+    def is_field(self, number: int) -> bool:
+        """True where text can be typed, so not a button."""
+        self.control_name(number)
+        return self.controls[number]["kind"] in ("Edit", "Document", "ComboBox", "DataItem")
 
     def screenshot(self) -> bytes:
         """A small picture of the screen for the live view."""

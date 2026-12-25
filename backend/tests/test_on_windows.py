@@ -16,7 +16,7 @@ pytestmark = pytest.mark.skipif(
 
 if sys.platform == "win32":
     from agent_framework.system_automation import windows
-    from agent_framework.system_automation.computer import Computer, NeedsApproval
+    from agent_framework.system_automation.computer import Computer, NeedsApproval, ToolError
     from agent_framework.system_automation.permissions import SystemPermissions
 
 PLAYER = """<!doctype html><title>Liked Songs</title><body style="background:#121212;color:#fff">
@@ -94,6 +94,9 @@ def test_presses_a_button_in_an_app_built_like_spotify(pc, tmp_path):
     time.sleep(6)
     shown = pc.run("read_window", {"window": "Liked Songs"})
     print(shown)
+    with pytest.raises(ToolError, match="not a text field"):
+        pc.run("type_text", {"number": _number(shown, '"Play"'), "text": "x"})
+    assert 'holds "perfect"' in pc.run("type_text", {"number": _number(shown, '"Search"'), "text": "perfect"})
     shown = pc.run("click", {"number": _number(shown, '"Play"')})
     print(shown)
     assert "Shape of You" in shown and '"Pause"' in shown
@@ -139,8 +142,6 @@ def test_the_screen_can_be_shown(pc):
 
 
 def test_windows_folders_are_protected_here_too(pc):
-    from agent_framework.system_automation.computer import ToolError
-
     for path in (r"C:\Windows\win.ini", r"c:/windows/win.ini", r"C:\Windows\..\Windows\win.ini", r"C:\PROGRA~1\x", "C:\\", str(pc.folders["Documents"])):
         with pytest.raises(ToolError):
             pc.run("delete", {"path": path}, approved=True)

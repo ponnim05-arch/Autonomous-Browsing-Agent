@@ -40,6 +40,7 @@ Log of what was done, with the result of each action:
 What the assistant tells the user at the end: "{message}"
 This text finishes a part that asks to be told something (an answer, a summary) when it agrees with the log. It proves nothing else.
 
+First compare the results with what was asked: the right file, name, text and number. Work out a sum yourself. A result that does not fit the task is not done.
 Is every part done? "Opened ..." is reported by Windows and proves that this file, folder or link was opened. Opening an app does not prove that anything was done in it. A file in the Recycle Bin counts as deleted, and a planned shutdown or restart counts as done. If the user refused an action, the part it belongs to is not done.
 Answer with one line only:
 DONE

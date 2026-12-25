@@ -34,7 +34,7 @@ move: path, to, kind - also renames. path may hold * ("Downloads\\*.zip"); path 
 delete: path, kind - to the Recycle Bin
 read_window: window - what the open window shows, with numbers to click. window (part of a title) switches to another window
 click: number - click that numbered thing. double: yes for a double click
-type_text: number, text - type into the window. number is optional and is clicked first
+type_text: number, text - type into the window. number is optional: the text field to click first
 press_keys: keys, times - such as enter, ctrl+s, alt+f4, tab, playpause, nexttrack, volumeup
 close_window: window
 set_volume: percent
@@ -416,7 +416,10 @@ class Computer:
         text = str(args.get("text") or "")
         if not text:
             raise ToolError("The argument text is missing.")
-        return self.desktop.type_text(text, self._number(args) if args.get("number") else None)
+        number = self._number(args) if args.get("number") else None
+        if number is not None and not self.desktop.is_field(number):
+            raise ToolError(f'"{self.desktop.control_name(number)}" is not a text field. Leave out number to type into the window.')
+        return self.desktop.type_text(text, number)
 
     def _press_keys(self, args: dict[str, str]) -> str:
         found = re.search(r"\d+", str(args.get("times") or "1"))
