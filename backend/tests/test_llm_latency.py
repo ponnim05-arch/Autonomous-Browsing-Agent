@@ -153,8 +153,8 @@ async def test_a_busy_provider_is_given_time_and_then_explained(server, monkeypa
     server.status = status
     with pytest.raises(LLMError, match="busy.*Wait a few minutes"):
         await _client().complete("hi")
-    assert len(server.bodies) == 8
-    assert waits[0] <= 2 and 60 <= sum(waits) <= 80
+    assert len(server.bodies) == 10
+    assert waits[0] <= 2 and 100 <= sum(waits) <= 120
 
 
 @pytest.mark.asyncio

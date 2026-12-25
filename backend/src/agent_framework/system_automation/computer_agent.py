@@ -202,6 +202,17 @@ def _news(before: str, now: str) -> str:
     return "; ".join(line[:200] for line in lines(now) if line not in old)[:500]
 
 
+async def _unless_stopped(call: Any, stopped: Callable[[], bool]) -> Any:
+    """The result of a model call, or None as soon as the user stops the run."""
+    waiting = asyncio.ensure_future(call)
+    while not waiting.done():
+        if stopped():
+            waiting.cancel()
+            return None
+        await asyncio.wait({waiting}, timeout=0.2)
+    return waiting.result()
+
+
 async def work(
     task: Task, computer: Any, llm: Any, *,
     ask: Callable[[str], Awaitable[bool]],
@@ -230,12 +241,15 @@ async def work(
     while len(steps) < MAX_ACTIONS:
         if stopped():
             return Result("cancelled", "You stopped this run.", steps)
-        answer, _ = await llm.complete(_PROMPT.format(
+        reply = await _unless_stopped(llm.complete(_PROMPT.format(
             tools=TOOLS, goal=task.goal or ", ".join(task.parts), log=_log(steps, notes, full=1), screen=screen,
             parts="\n".join(f"{i}. {part}" for i, part in enumerate(task.parts, 1)),
             folders=", ".join(f"{name} = {path}" for name, path in computer.folders.items()),
             documents=computer.folders["Documents"], now=time.strftime("%A %d %B %Y, %H:%M"),
-            hint=_HINT_SAVE.format(computer.folders["Documents"]) if "file name:" in screen.lower() else ""), 0.1)
+            hint=_HINT_SAVE.format(computer.folders["Documents"]) if "file name:" in screen.lower() else ""), 0.1), stopped)
+        if reply is None:
+            continue  # stopped
+        answer = reply[0]
         action = parse_action(answer)
         if action is None:
             unclear += 1

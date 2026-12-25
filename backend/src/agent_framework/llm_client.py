@@ -54,9 +54,9 @@ def _wait(state: Any) -> float:
 
 
 def _stop(state: Any) -> bool:
-    """Three attempts. A busy provider gets eight, over about 70 seconds: NVIDIA's shared
+    """Three attempts. A busy provider gets ten, over about 110 seconds: NVIDIA's shared
     models refuse some requests and take the next one a few seconds later."""
-    return state.attempt_number >= (8 if _is_busy(state) else 3)
+    return state.attempt_number >= (10 if _is_busy(state) else 3)
 
 
 _PROVIDER_NAMES = {"nvidia": "NVIDIA", "deepseek": "NVIDIA", "gemini": "Google",

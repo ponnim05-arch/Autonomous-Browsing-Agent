@@ -1,5 +1,7 @@
 """An agent works until every part of the task is proven done, and says so honestly when it is not."""
 
+import asyncio
+
 import pytest
 
 from agent_framework.system_automation.computer import NeedsApproval, ToolError
@@ -179,6 +181,19 @@ async def test_the_same_button_may_be_pressed_again_when_the_window_changed():
     pc, click = Pages(), "PART: 1\nTOOL: click\nnumber: 1"
     await _work(Model(click, click, click, "TOOL: finish\nmessage: ok", "DONE"), pc)
     assert len(pc.ran) == 3
+
+
+@pytest.mark.asyncio
+async def test_stop_works_at_once_while_the_model_is_busy():
+    """Waiting for a busy provider can take minutes, and nobody else can use the computer meanwhile."""
+    class Busy(Model):
+        async def complete(self, prompt, temperature=None):
+            await asyncio.sleep(60)
+
+    stop = asyncio.Event()
+    asyncio.get_running_loop().call_later(0.1, stop.set)
+    result = await asyncio.wait_for(_work(Busy(), stop=stop.is_set), 3)
+    assert result.status == "cancelled"
 
 
 def test_reads_windows_paths_and_long_texts_as_they_are():
