@@ -227,6 +227,49 @@ def test_delete_key_in_the_file_explorer_asks(pc):
     _asks(pc, "press_keys", {"keys": "delete"})
 
 
+@pytest.mark.parametrize("keys", ["enter", "alt+y", "space"])
+def test_a_key_that_answers_a_delete_window_asks(pc, keys):
+    pc.desktop.window = {"title": "Delete File", "process": "explorer.exe", "own": False}
+    _asks(pc, "press_keys", {"keys": keys})
+
+
+@pytest.mark.parametrize("process", ["mintty.exe", "powershell_ise.exe", "wsl.exe", "regedit.exe"])
+def test_other_places_that_take_commands_ask_too(pc, process):
+    pc.desktop.window = {"title": "x", "process": process, "own": False}
+    _asks(pc, "type_text", {"text": "ls"})
+
+
+@pytest.mark.parametrize("tool", ["write_file", "copy", "move"])
+def test_what_would_start_with_windows_asks(pc, tool):
+    startup = pc.home / "AppData/Start Menu/Programs/Startup"
+    (pc.home / "Documents/a.txt").write_text("x")
+    path = "Documents/a.txt" if tool != "write_file" else str(startup / "a.bat")
+    assert "every time" in _asks(pc, tool, {"path": path, "to": str(startup / "b.txt"), "text": "x"})
+
+
+def test_adding_to_a_script_asks(pc):
+    pc.run("write_file", {"path": "Documents/go.ps1", "text": "one"})
+    _asks(pc, "write_file", {"path": "Documents/go.ps1", "text": "two", "append": "yes"})
+
+
+def test_the_question_lists_the_files(pc):
+    for name in ("a.zip", "b.zip"):
+        (pc.home / "Downloads" / name).write_text("x")
+    assert _asks(pc, "delete", {"path": "Downloads/*.zip"}).splitlines()[1:] == ["a.zip", "b.zip"]
+
+
+@pytest.mark.parametrize("link, asks", [
+    ("https://example.com/a", False), ("https://www.example.com", False), ("https://docs.example.com", False),
+    ("https://ample.com", True), ("https://example.com.evil.test", True), ("https://evil.test/example.com", True),
+])
+def test_only_the_web_address_the_user_named_is_theirs(pc, link, asks):
+    pc.goal, pc.has_read = "open example.com and read it", True
+    if asks:
+        _asks(pc, "open", {"path": link})
+    else:
+        pc.run("open", {"path": link})
+
+
 def test_enter_in_a_chat_sends_a_message_so_it_asks(pc):
     pc.desktop.window = {"title": "WhatsApp", "process": "WhatsApp.exe", "own": False}
     _asks(pc, "press_keys", {"keys": "enter"})

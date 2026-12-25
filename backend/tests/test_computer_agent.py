@@ -144,6 +144,21 @@ async def test_what_worked_is_never_done_twice():
 
 
 @pytest.mark.asyncio
+async def test_the_log_says_what_is_new_in_the_window():
+    """Without this the model could not tell that its typing had worked."""
+    class Calculator(PC):
+        def run(self, tool, args, **_):
+            shown = "540" if tool == "type_text" else "0"
+            return f'{tool} ok\nWindow: "Calculator" (calc.exe)\ntext "Display is {shown}"\n[{1 if shown == "0" else 2}] button "One"'
+
+    model = Model("TOOL: open_app\nname: Calculator", "TOOL: type_text\ntext: 45*12=", "TOOL: finish\nmessage: 540", "DONE")
+    result = await _work(model, Calculator(), Task("computer", ["multiply 45 by 12"]))
+    assert 'New in the window: text "Display is 540"' in result.steps[1].result
+    assert "One" not in result.steps[1].result  # only its number changed
+    assert "Display is 540" in model.prompts[3]  # the final check sees the proof
+
+
+@pytest.mark.asyncio
 async def test_the_same_button_may_be_pressed_again_when_the_window_changed():
     class Pages(PC):
         def run(self, tool, args, **_):

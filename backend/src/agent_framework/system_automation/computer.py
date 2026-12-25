@@ -54,7 +54,8 @@ _PRIVATE = re.compile(r"(^|[\\/])(\.env|\.ssh|\.aws|\.gnupg|id_rsa|id_ed25519)|p
 _RISKY_BUTTON = re.compile(
     r"\b(delete|remove|erase|uninstall|format|reset|send|post|publish|submit|share|pay|buy|purchase|order|"
     r"transfer|sign out|log ?out|shut ?down|restart|empty|don.?t save|discard|replace|overwrite|allow|yes)\b", re.I)
-_TERMINALS = {"cmd.exe", "powershell.exe", "pwsh.exe", "windowsterminal.exe", "conhost.exe", "openconsole.exe", "wt.exe"}
+_TERMINALS = {"cmd.exe", "powershell.exe", "pwsh.exe", "windowsterminal.exe", "conhost.exe", "openconsole.exe", "wt.exe",
+              "powershell_ise.exe", "mintty.exe", "bash.exe", "wsl.exe", "ubuntu.exe", "alacritty.exe", "regedit.exe"}
 _CHATS = {"whatsapp.exe", "whatsapp.root.exe", "telegram.exe", "slack.exe", "discord.exe", "ms-teams.exe", "teams.exe",
           "signal.exe", "olk.exe", "outlook.exe"}
 _SAFE_LINKS = {"http", "https", "mailto", "spotify", "ms-settings"}
@@ -113,13 +114,21 @@ class Computer:
             where = paths[0].parent
             inside = sum(1 for p in paths if p.is_dir())
             extra = " with everything in it" if inside and len(paths) == 1 else ""
-            return f"Move {_count(paths)}{extra} from {where} to the Recycle Bin?"
+            names = "".join(f"\n{p.name}" for p in paths[:20]) if len(paths) > 1 else ""
+            more = f"\nand {len(paths) - 20} more" if len(paths) > 20 else ""
+            return f"Move {_count(paths)}{extra} from {where} to the Recycle Bin?{names}{more}"
         if tool == "write_file":
             path = self._changeable(self._path(args))
+            if self._starts_with_windows(path):
+                return f'Let "{path.name}" run every time you sign in to Windows?'
+            if path.exists() and _yes(args.get("append")) and path.suffix.lower() in _RUNS_CODE:
+                return f'Change the program "{path.name}" in {path.parent}?'
             if path.exists() and not _yes(args.get("append")):
                 return f'Replace "{path.name}" in {path.parent}? The old version goes to the Recycle Bin.'
         if tool in ("move", "copy"):
             pairs = self._pairs(tool, args)
+            if pairs and self._starts_with_windows(pairs[0][1]):
+                return f'Let "{pairs[0][1].name}" run every time you sign in to Windows?'
             taken = [to for _, to in pairs if to.exists()]
             if taken:
                 return f"Replace {_count(taken)} in {taken[0].parent}? The old version goes to the Recycle Bin."
@@ -151,6 +160,8 @@ class Computer:
                 return f"Press {keys} in {title}? It deletes what is selected."
             if process in _CHATS and "enter" in keys:
                 return f"Send what is typed in {title}?"
+            if _RISKY_BUTTON.search(title) and re.search(r"\b(enter|space|alt|y)\b", keys):
+                return f'Press {keys} in "{title}"?'
         return None
 
     def _question_open(self, target: str) -> str | None:
@@ -158,12 +169,18 @@ class Computer:
         if scheme:
             if scheme not in _SAFE_LINKS:
                 return f"Open this link?\n{target}"
-            host = (urlsplit(target).hostname or "").removeprefix("www.")
-            if scheme.startswith("http") and self.has_read and host not in self.goal.lower():
+            host = urlsplit(target).hostname or ""
+            named = [n.removeprefix("www.") for n in re.findall(r"[\w-]+(?:\.[\w-]+)+", self.goal.lower())]
+            theirs = any(host == n or host.endswith("." + n) for n in named)
+            if scheme.startswith("http") and self.has_read and not theirs:
                 return f"Open this web page?\n{target}"
             return None
         path = self._path({"path": target})
         return f'Run "{path.name}" from {path.parent}?' if path.suffix.lower() in _RUNS_CODE else None
+
+    @staticmethod
+    def _starts_with_windows(path: Path) -> bool:
+        return "startup" in (part.lower() for part in path.parent.parts)
 
     # ── Reading arguments ─────────────────────────────────────────────────────
 

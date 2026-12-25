@@ -331,10 +331,28 @@ The React application features 5 primary views accessible via the navigation hea
 | View | Purpose & Functionality |
 | :--- | :--- |
 | **New task** | Describe the task in your own words, choose the strategy, model and browser mode, and run it. **Preview plan** shows the steps first. |
-| **Live run** | Watch the agent's browser as it works, with its steps beside it. The answer appears at the top when it is done, followed by the items found on the page. You can stop the run or take control of the browser. |
+| **Live run** | Watch the agent's browser, or your screen, as it works, with its steps beside it. The answer appears at the top when it is done, followed by the items found on the page. You can stop the run or take control of the browser. |
 | **Compare** | Task success, time, tokens, retries and step accuracy for each strategy, measured from the recorded runs. |
 | **History** | Every recorded run with its steps, what each one did, where the agent changed its approach, and the last page it saw. |
 | **Settings** | The access token for a hosted server, keys for the model and search providers, and app updates in the desktop app. |
+
+---
+
+## 💻 Tasks on Your Own Computer
+
+On Windows (the desktop app, or the project started on your own computer) the agent can also use the computer itself:
+
+- **Files and folders:** find, open, read, write (text and Word), copy, move, rename and delete them.
+- **Apps:** open any installed app, also from the Microsoft Store, read what its window shows, press its buttons and type.
+- **Windows:** settings, volume, music keys, lock, sleep, sign out, restart and shut down, or a PowerShell command.
+
+The model first splits the task into parts, and a run only counts as done when a second check finds proof for every part.
+
+**It asks you first** before it deletes or replaces something, moves more than 10 files, shuts down, restarts or signs out, runs a program file or a command, presses a button such as *Send*, *Buy* or *Delete*, or reads a file that may hold secrets. No answer within 5 minutes means no. Deleted and replaced files go to the Recycle Bin.
+
+**It never** changes files of Windows or of installed programs, deletes a whole folder such as Documents, or clicks in its own window.
+
+What the agent reads (window texts, and files a task is about) is sent to the AI provider you chose. The pictures in the live view stay on your computer. A hosted server cannot do these tasks and says so.
 
 ---
 

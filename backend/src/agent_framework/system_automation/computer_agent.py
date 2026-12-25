@@ -183,6 +183,15 @@ def _log(steps: list[Step], notes: dict[int, str], *, full: int) -> str:
     return "\n".join(lines) or "Nothing yet."
 
 
+def _news(before: str, now: str) -> str:
+    """What the window shows that it did not show before the action."""
+    def lines(screen: str) -> list[str]:
+        return [re.sub(r"^\[\d+\] ", "", line) for line in screen.splitlines() if not line.startswith("Other open")]
+
+    old = set(lines(before))
+    return "; ".join(line[:200] for line in lines(now) if line not in old)[:500]
+
+
 async def work(
     task: Task, computer: Any, llm: Any, *,
     ask: Callable[[str], Awaitable[bool]],
@@ -251,7 +260,7 @@ async def work(
             repeats += 1
             if repeats >= _MAX_REPEATS:
                 return end(f"It went in circles after: {describe(tool, args)}.")
-            note(f"{describe(tool, args)} was already done and worked. Go on with what is missing, or finish.")
+            note(f"{describe(tool, args)} was already done and worked. If the screen shows that every part is done, finish now.")
             continue
         step = Step(part, tool, args)
         started, before = time.time(), screen
@@ -271,7 +280,10 @@ async def work(
         # What a window shows is only worth its newest state
         head, window, shown = step.result.partition('Window: "')
         if window and step.ok and tool not in ("read_file", "find_files", "list_folder", "run_command"):
-            screen, step.result = window + shown, head.strip() or f'The window "{shown.partition(chr(34))[0]}" was read.'
+            screen = window + shown
+            new = _news(before, screen)
+            step.result = (head.strip() or f'The window "{shown.partition(chr(34))[0]}" was read.') + (
+                f" New in the window: {new}" if new and tool != "read_window" else "")
         step.seconds, step.changed = time.time() - started, screen != before
         steps.append(step)
         await report(step)

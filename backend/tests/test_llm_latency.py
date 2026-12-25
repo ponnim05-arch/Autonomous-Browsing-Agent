@@ -141,7 +141,7 @@ async def test_a_refused_key_is_explained(server, status, method):
 
 @pytest.mark.asyncio
 async def test_a_busy_provider_is_given_time_and_then_explained(server, monkeypatch):
-    """NVIDIA counts requests per minute, so trying again after 2 seconds is no use."""
+    """NVIDIA's shared models refuse some requests and take the next one a few seconds later."""
     waits = []
 
     async def sleep(seconds):
@@ -150,9 +150,10 @@ async def test_a_busy_provider_is_given_time_and_then_explained(server, monkeypa
     for method in (LLMClient._call_nvidia, LLMClient._call_nvidia_model):
         monkeypatch.setattr(method.retry, "sleep", sleep)
     server.status = 429
-    with pytest.raises(LLMError, match="too many requests.*Wait a minute"):
+    with pytest.raises(LLMError, match="busy.*Wait a few minutes"):
         await _client().complete("hi")
-    assert len(server.bodies) == 3 and sum(waits) >= 40
+    assert len(server.bodies) == 8
+    assert waits[0] <= 2 and 60 <= sum(waits) <= 80
 
 
 @pytest.mark.asyncio
