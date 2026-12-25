@@ -210,6 +210,8 @@ const RunDetails = ({ details, screenshot }: { details: any; screenshot?: string
         <ol className="mt-2 divide-y divide-line">
           {steps.map((step: any, i: number) => {
             const { tone, label } = runStatus(step.verification_status);
+            const action = actionText(step.action_taken);
+            const title = step.prompt_used || (step.sub_task_type === "computer" ? action : step.sub_task_type);
             // A retried step is recorded again under the same number
             const isFirstTry = steps.findIndex((s: any) => s.step_index === step.step_index) === i;
             const fixes = isFirstTry ? repairs.filter((r: any) => r.step_index === step.step_index) : [];
@@ -219,9 +221,9 @@ const RunDetails = ({ details, screenshot }: { details: any; screenshot?: string
                 <div className="min-w-0 flex-1">
                   <p className="break-words">
                     <span className="sr-only">{label}: </span>
-                    {step.prompt_used || step.sub_task_type}
+                    {title}
                   </p>
-                  <p className="mt-1 text-sm break-words text-muted">{actionText(step.action_taken)}</p>
+                  {action !== title && <p className="mt-1 text-sm break-words text-muted">{action}</p>}
                   {step.verification_status !== "success" && step.verification_reason && (
                     <p className="mt-1 text-sm break-words text-muted">{step.verification_reason}</p>
                   )}

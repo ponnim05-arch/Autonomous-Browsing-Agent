@@ -194,3 +194,6 @@ def test_steps_are_described_in_plain_words():
     assert describe("open_app", {"name": "Spotify"}) == "Open Spotify"
     assert describe("delete", {"path": r"C:\a\notes.txt"}) == "Delete notes.txt"
     assert describe("type_text", {"text": "x" * 200}).endswith("…”")
+    assert describe("click", {"number": "5"}, 'Clicked "Play Liked Songs".') == "Click “Play Liked Songs”"
+    assert describe("open", {"path": "spotify:collection:tracks"}) == "Open your liked songs in Spotify"
+    assert describe("open", {"path": "ms-settings:network-wifi"}) == "Open Settings: network wifi"

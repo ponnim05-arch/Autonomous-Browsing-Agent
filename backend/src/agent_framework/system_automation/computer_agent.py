@@ -143,10 +143,14 @@ def parse_action(answer: str) -> tuple[int, str, dict[str, str]] | None:
     return int(part[1]) if part else 1, tool[1], args
 
 
-def describe(tool: str, args: dict[str, str]) -> str:
+def describe(tool: str, args: dict[str, str], result: str = "") -> str:
     """The action in plain words, for the live view and the history."""
     def file(name: str = "path") -> str:
         value = args.get(name) or ""
+        if value.startswith("spotify:"):
+            return "your liked songs in Spotify" if "collection" in value else "Spotify"
+        if value.startswith("ms-settings:"):
+            return f"Settings: {value[12:].replace('-', ' ') or 'home'}"
         return value if re.match(r"\w{2,}:", value) else PureWindowsPath(value.replace("/", "\\")).name or value
 
     text = args.get("text") or ""
@@ -161,6 +165,8 @@ def describe(tool: str, args: dict[str, str]) -> str:
         "set_volume": f"Set the volume to {args.get('percent')} %", "power": f"Power: {(args.get('action') or '').replace('_', ' ')}",
         "system_info": "Check the computer", "run_command": f"Run {args.get('command')}", "wait": "Wait",
     }
+    if clicked := re.match(r'Clicked "(.+)"\.', result):  # a name says more than a number
+        return f"Click “{clicked[1]}”"
     return words.get(tool, tool)
 
 

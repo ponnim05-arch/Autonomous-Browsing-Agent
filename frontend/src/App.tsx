@@ -6,6 +6,7 @@ import { plainMessage } from "@/lib/text";
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/status";
 import { Navbar } from "@/components/Navbar";
+import { Permission, type PermissionRequest } from "@/components/Permission";
 import { UpdateNotification } from "@/components/UpdateNotification";
 import { HomeView } from "@/views/HomeView";
 import { AgentView, type RunOutcome } from "@/views/AgentView";
@@ -38,6 +39,9 @@ export function App() {
   const [totalSteps, setTotalSteps] = useState<number>(0);
   const [extractedItems, setExtractedItems] = useState<any[]>([]);
   const [outcome, setOutcome] = useState<RunOutcome | null>(null);
+  // Where the task is done; unknown until the server has read it
+  const [place, setPlace] = useState<"browser" | "computer" | null>(null);
+  const [permission, setPermission] = useState<PermissionRequest | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
   // True once the current run has ended, so a closed connection is expected
@@ -127,6 +131,8 @@ export function App() {
       setCurrentUrl(null);
       setPageTitle(null);
       setExtractedItems([]);
+      setPlace(null);
+      setPermission(null);
       setActiveTab("agent");
     });
 
@@ -177,6 +183,7 @@ export function App() {
           const total = data.total_steps || recSteps.length || 0;
           setSteps(recSteps);
           setTotalSteps(total);
+          setPlace(data.place ?? "browser");
           setLogs((prev) => [
             ...prev,
             { type: "info", message: `Plan ready: ${total} ${total === 1 ? "step" : "steps"}.` },
@@ -227,15 +234,20 @@ export function App() {
         } else if (type === "viewport_frame" || type === "viewport_update" || type === "screenshot_stream") {
           if (data.url) setCurrentUrl(data.url);
           if (data.title) setPageTitle(data.title);
-          if (data.data) {
-            setCurrentScreenshot(data.data);
+          if (data.frame || data.data) {
+            setCurrentScreenshot(data.frame || data.data);
           } else if (data.screenshot_base64) {
             setCurrentScreenshot(data.screenshot_base64);
           } else if (data.screenshot) {
             setCurrentScreenshot(`${data.screenshot}?t=${Date.now()}`);
           }
+        } else if (type === "confirm_request") {
+          setPermission({ id: data.id, question: data.question });
+        } else if (type === "confirm_closed") {
+          setPermission((open) => (open?.id === data.id ? null : open));
         } else if (type === "run_cleared" && data.lost) {
           runOverRef.current = true;
+          setPermission(null);
           const message = "The server restarted during this task, so the task was lost. Run it again.";
           setAgentStatus("error");
           setOutcome({ status: "failed", message });
@@ -247,18 +259,9 @@ export function App() {
             wsRef.current.close();
             wsRef.current = null;
           }
-        } else if (type === "file_results") {
-          if (data.results && data.results.length > 0) {
-            setExtractedItems(
-              data.results.map((r: any) => ({
-                name: r.name,
-                path: r.path,
-                category: r.category,
-              }))
-            );
-          }
         } else if (type === "run_finished") {
           runOverRef.current = true;
+          setPermission(null);
           if (data.total_steps) {
             setTotalSteps(data.total_steps);
             setCurrentStepIndex(data.total_steps);
@@ -318,7 +321,16 @@ export function App() {
     }
   };
 
+  const answerPermission = (allowed: boolean) => {
+    if (permission && wsRef.current?.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ action: "confirm", id: permission.id, allowed }));
+    }
+    setPermission(null);
+  };
+
   const resetRunState = () => {
+    setPlace(null);
+    setPermission(null);
     setActiveRunId(null);
     setActiveGoal("");
     setActiveStrategy("plan_then_execute");
@@ -364,6 +376,8 @@ export function App() {
 
       <UpdateNotification />
 
+      {permission && <Permission key={permission.id} request={permission} onAnswer={answerPermission} />}
+
       {accessProblem && activeTab !== "settings" && (
         <div className="mx-auto max-w-6xl px-4 pt-4 sm:px-6">
           <Notice
@@ -398,6 +412,7 @@ export function App() {
             totalSteps={totalSteps}
             extractedItems={extractedItems}
             outcome={outcome}
+            place={place}
             onStopRun={handleStopRun}
             onClearRun={handleClearRun}
             onNavigateHome={() => setActiveTab("home")}

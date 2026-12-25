@@ -25,6 +25,13 @@ const EXAMPLES = [
   "Search Hacker News for the latest AI agent discussions",
 ];
 
+const COMPUTER_EXAMPLES = [
+  "Open Spotify and play my favourite songs",
+  "Write a leave letter in Word and save it in Documents",
+  "Move all the images from Downloads to Pictures",
+  "Play Shape of You on YouTube",
+];
+
 export const HomeView: React.FC<HomeViewProps> = ({ onStartRun, config }) => {
   const [goal, setGoal] = useState("");
   const [strategy, setStrategy] = useState(STRATEGIES[0].id);
@@ -76,11 +83,12 @@ export const HomeView: React.FC<HomeViewProps> = ({ onStartRun, config }) => {
 
   const isRemote = config?.browser_is_remote;
   const steps = plan?.steps ?? [];
+  const canUseComputer = Boolean(config?.can_use_computer);
 
   return (
     <div className="mx-auto max-w-3xl px-4 pt-[clamp(2.5rem,14vh,9rem)] sm:px-6">
       <h1 className="text-center text-3xl font-medium tracking-tight text-balance sm:text-[2.75rem] sm:leading-tight">
-        What should the browser do?
+        {canUseComputer ? "What should your computer do?" : "What should the browser do?"}
       </h1>
 
       <form
@@ -189,7 +197,7 @@ export const HomeView: React.FC<HomeViewProps> = ({ onStartRun, config }) => {
         <section className="mt-12">
           <h2 className="px-5 text-sm text-muted">Try an example</h2>
           <ul className="mt-1">
-            {EXAMPLES.map((example) => (
+            {(canUseComputer ? COMPUTER_EXAMPLES : EXAMPLES).map((example) => (
               <li key={example}>
                 <button
                   type="button"

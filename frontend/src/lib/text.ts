@@ -40,6 +40,8 @@ export function actionText(recorded: string | null | undefined): string {
   }
   if (!act?.action) return recorded;
   switch (act.action) {
+    case "computer": // the server already recorded it in words
+      return act.value ?? "";
     case "navigate":
       return `Opened ${act.value ?? "a page"}`;
     case "click":

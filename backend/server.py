@@ -1908,7 +1908,7 @@ async def _execute_computer_run(
     async def report(step: Step) -> None:
         if step.part - 1 > part:
             await begin(step.part - 1)
-        words = describe(step.tool, step.args)
+        words = describe(step.tool, step.args, step.result)
         metrics.record_browser_action(step.tool, success=step.ok, duration_ms=step.seconds * 1000)
         await ws_manager.broadcast(run_id, "status", {"message": words if step.ok else f"{words}: {step.result[:300]}"})
         await exp_logger.log_step(
