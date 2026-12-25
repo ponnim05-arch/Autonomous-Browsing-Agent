@@ -392,7 +392,7 @@ class Computer:
         paths = [self._changeable(path) for path in self._select(args, change=True)]
         for path in paths:
             self._to_bin(path)
-        return f"Moved {_count(paths)} from {paths[0].parent} to the Recycle Bin."
+        return f"Deleted {_count(paths)} from {paths[0].parent}. It can be restored from the Recycle Bin."
 
     # ── Windows ───────────────────────────────────────────────────────────────
 
