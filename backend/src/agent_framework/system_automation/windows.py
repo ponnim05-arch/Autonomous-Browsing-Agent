@@ -328,7 +328,7 @@ class Desktop:
         for child in inner:
             ctypes.windll.user32.SendMessageTimeoutW(child, 0x003D, 0, 1, 2, 1000, None)  # WM_GETOBJECT, as a screen reader
             found = ctypes.c_void_p()
-            iid = (ctypes.c_byte * 16)(*bytes.fromhex("e036c1614d3dcf11810c00aa00389b71"))  # IID_IAccessible
+            iid = (ctypes.c_byte * 16)(*bytes.fromhex("e03687613d3ccf11810c00aa00389b71"))  # IID_IAccessible
             ctypes.oledll.oleacc.AccessibleObjectFromWindow(child, 0xFFFFFFFC, ctypes.byref(iid), ctypes.byref(found))
         return bool(inner) or win32gui.GetClassName(handle).startswith("Chrome_WidgetWin")
 
