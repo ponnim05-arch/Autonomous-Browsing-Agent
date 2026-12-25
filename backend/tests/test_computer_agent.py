@@ -77,6 +77,17 @@ async def test_opening_the_app_alone_is_not_accepted_as_done():
 
 
 @pytest.mark.asyncio
+async def test_an_app_the_user_wants_open_must_really_be_opened():
+    """The file was saved, Notepad never appeared, and the model's check let it pass every second time."""
+    task = Task("computer", ["open Notepad", "type hi sunny in a new file", "save it in Documents"])
+    model = Model("PART: 1\nTOOL: write_file\npath: hi.txt\ntext: hi sunny", "TOOL: finish\nmessage: Saved.",
+                  "PART: 1\nTOOL: open\npath: hi.txt", "TOOL: finish\nmessage: Saved and open.", "VERDICT: DONE")
+    result = await _work(model, task=task)
+    assert result.status == "success" and [s.tool for s in result.steps] == ["write_file", "open"]
+    assert 'part 1 "open Notepad" - nothing was opened' in model.prompts[2]
+
+
+@pytest.mark.asyncio
 async def test_an_unfinished_task_never_ends_as_success():
     finish = ["TOOL: finish\nmessage: All done!", "MISSING: play my favourite songs - nothing was played"]
     result = await _work(Model("PART: 1\nTOOL: open_app\nname: Spotify", *finish * 3))

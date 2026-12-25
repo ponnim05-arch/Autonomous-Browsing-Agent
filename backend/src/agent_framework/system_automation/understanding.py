@@ -42,7 +42,8 @@ This text finishes a part that asks to be told something (an answer, a summary) 
 
 Rules:
 - The result must be the right one: the right file, name, text and number. Work out sums yourself.
-- How it was reached does not matter: typing instead of clicking, or writing a file directly, is fine.
+- An app, file or folder the user wants open must have been opened: open_app, or open with a file, which opens it in its app.
+- How the rest was reached does not matter: typing instead of clicking, or writing a file directly, is fine.
 - "Opened ..." is reported by Windows and proves that this file, folder or link was opened.
 - Opening an app does not prove that anything was done in it.
 - A file in the Recycle Bin counts as deleted, and a planned shutdown or restart counts as done.

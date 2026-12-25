@@ -183,6 +183,16 @@ def _log(steps: list[Step], notes: dict[int, str], *, full: int) -> str:
     return "\n".join(lines) or "Nothing yet."
 
 
+def _never_opened(task: Task, steps: list[Step]) -> str | None:
+    """The part that wants something open, when the run never touched a window. Certain, so no model is asked."""
+    if any(s.ok and s.tool in ("open", "open_app", "read_window", *_PRESS) for s in steps):
+        return None
+    for i, part in enumerate(task.parts, 1):
+        if re.match(r"(open|launch)\b", part, re.IGNORECASE):
+            return f'part {i} "{part}" - nothing was opened'
+    return None
+
+
 def _news(before: str, now: str) -> str:
     """What the window shows that it did not show before the action."""
     def lines(screen: str) -> list[str]:
@@ -240,7 +250,8 @@ async def work(
         if tool == "give_up":
             return end(args.get("message") or "It could not be done.")
         if tool == "finish":
-            missing = await unfinished(task, _log(steps, notes, full=4) + f"\n\nLast seen: {screen[:_LONG]}", llm, args.get("message", ""))
+            missing = _never_opened(task, steps) or await unfinished(
+                task, _log(steps, notes, full=4) + f"\n\nLast seen: {screen[:_LONG]}", llm, args.get("message", ""))
             if missing is None:
                 return Result("success", args.get("message") or "Done.", steps)
             checks += 1
