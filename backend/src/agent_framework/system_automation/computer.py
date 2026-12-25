@@ -20,7 +20,7 @@ from xml.sax.saxutils import escape
 from .file_classifier import classify, normalize_category_request
 from .file_search import FileSearchEngine
 from .permissions import SystemPermissions, get_permissions
-from .windows import known_folders
+from .windows import known_folders, only_media
 
 TOOLS = """open_app: name - start an installed app, or bring it to the front
 open: path - open a file, a folder, a web link (https://...) or an app link (spotify:..., ms-settings:...)
@@ -135,6 +135,8 @@ class Computer:
             return f'Read "{self._path(args).name}"? It may hold secrets, and its text is sent to the AI model.'
         if tool == "open":
             return self._question_open(self._need(args, "path"))
+        if tool == "press_keys" and only_media(self._need(args, "keys")):
+            return None
         window = self.desktop.current() if tool in ("click", "type_text", "press_keys") else {}
         process, title = window.get("process", "").lower(), window.get("title", "")
         if tool == "click":

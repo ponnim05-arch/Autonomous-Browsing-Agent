@@ -40,6 +40,8 @@ _KEYS = {
     "end": "{END}", "pageup": "{PGUP}", "pagedown": "{PGDN}", "up": "{UP}", "down": "{DOWN}", "left": "{LEFT}",
     "right": "{RIGHT}", "printscreen": "{PRTSC}", **{f"f{n}": f"{{F{n}}}" for n in range(1, 13)},
 }
+_WINDOW_PARTS = {"Line up", "Line down", "Page up", "Page down", "Column left", "Column right", "Page left", "Page right",
+                 "Minimize", "Maximize", "Restore", "System"}
 _MODIFIERS = {"ctrl": "^", "control": "^", "alt": "%", "shift": "+"}
 _MEDIA = {"mute": 0xAD, "volumemute": 0xAD, "volumedown": 0xAE, "volumeup": 0xAF, "nexttrack": 0xB0,
           "previoustrack": 0xB1, "stop": 0xB2, "playpause": 0xB3, "play": 0xB3, "pause": 0xB3}
@@ -93,6 +95,14 @@ def keys_to_press(keys: str) -> list[str | int]:
             raise ValueError(f"There is no key called {last}.")
         pressed.append(before + key + after)
     return pressed
+
+
+def only_media(keys: str) -> bool:
+    """Sound and playback keys go to Windows, not into the open window."""
+    try:
+        return all(isinstance(key, int) for key in keys_to_press(keys))
+    except ValueError:
+        return False
 
 
 def text_to_type(text: str) -> str:
@@ -278,8 +288,10 @@ class Desktop:
         others = [w["title"] for w in self.windows() if w["handle"] != window["handle"]][:8]
         lines = [f'Window: "{window["title"]}" ({window["process"]})']
         items = self._items(window["handle"]) if window["handle"] else []
-        if window["handle"] and len(items) < 4:  # apps built on Chromium wake up when first asked
-            time.sleep(1.5)
+        for _ in range(3):
+            if len(items) >= 8 or not self._wake(window["handle"]):
+                break
+            time.sleep(1.2)
             items = self._items(window["handle"])
         self.controls = {}
         for item in items:
@@ -293,6 +305,32 @@ class Desktop:
         if others:
             lines.append("Other open windows: " + " | ".join(others))
         return "\n".join(lines)
+
+    @staticmethod
+    def _wake(handle: int) -> bool:
+        """Apps built on Chromium (Spotify, Discord, WhatsApp, browsers) show what they
+        hold only after a screen reader has asked. True when this is such an app."""
+        import win32gui
+
+        inner: list[int] = []
+
+        def look(child: int, _: Any) -> bool:
+            if win32gui.GetClassName(child) == "Chrome_RenderWidgetHostHWND":
+                inner.append(child)
+            return True
+
+        if not handle:
+            return False
+        try:
+            win32gui.EnumChildWindows(handle, look, None)
+        except Exception:  # no children is reported as an error
+            pass
+        for child in inner:
+            ctypes.windll.user32.SendMessageTimeoutW(child, 0x003D, 0, 1, 2, 1000, None)  # WM_GETOBJECT, as a screen reader
+            found = ctypes.c_void_p()
+            iid = (ctypes.c_byte * 16)(*bytes.fromhex("e036c1614d3dcf11810c00aa00389b71"))  # IID_IAccessible
+            ctypes.oledll.oleacc.AccessibleObjectFromWindow(child, 0xFFFFFFFC, ctypes.byref(iid), ctypes.byref(found))
+        return bool(inner) or win32gui.GetClassName(handle).startswith("Chrome_WidgetWin")
 
     def _items(self, handle: int) -> list[dict[str, Any]]:
         from pywinauto.uia_defines import IUIA
@@ -313,16 +351,16 @@ class Desktop:
             return []
         items: list[dict[str, Any]] = []
         seen: set[str] = set()
-        for i in range(min(found.Length, 600)):
+        for i in range(min(found.Length, 1500)):
             element = found.GetElement(i)
             kind = kinds.get(element.CachedControlType, "")
             name = re.sub(r"\s+", " ", element.CachedName or "").strip()[:120]
             box = element.CachedBoundingRectangle
-            if box.right <= box.left or box.bottom <= box.top:
+            if box.right <= box.left or box.bottom <= box.top or (name in _WINDOW_PARTS and kind in ("Button", "MenuItem")):
                 continue
             if kind == "Text":
                 if name and name not in seen:  # a button's label is listed with the button
-                    items.append({"text": f'text "{name}"', "clickable": False, "name": name})
+                    items.append({"text": f'text "{name}"', "clickable": False, "name": name, "row": False})
                     seen.add(name)
             else:
                 value = element.GetCachedPropertyValue(api.UIA_ValueValuePropertyId) if kind in ("Edit", "ComboBox", "Document") else ""
@@ -341,10 +379,11 @@ class Desktop:
                     text += " (cannot be used now)"
                 seen.add(name)
                 items.append({"text": text, "clickable": True, "name": name or kind, "x": (box.left + box.right) // 2,
-                              "y": (box.top + box.bottom) // 2})
-            if len(items) >= _MAX_ITEMS:
-                break
-        return items
+                              "y": (box.top + box.bottom) // 2, "row": kind in ("ListItem", "DataItem", "TreeItem")})
+        # A long list must not push out the box or button below it
+        room = max(_MAX_ITEMS - sum(not item["row"] for item in items), 30)
+        rows = [item for item in items if item["row"]][:room]
+        return [item for item in items if not item["row"] or item in rows][:2 * _MAX_ITEMS]
 
     def control_name(self, number: int) -> str:
         if number not in self.controls:

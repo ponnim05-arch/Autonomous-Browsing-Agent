@@ -210,6 +210,7 @@ def test_typing_into_a_terminal_counts_as_a_command(pc):
     pc.run("type_text", {"text": "hello"})
     pc.desktop.window = {"title": "Command Prompt", "process": "cmd.exe", "own": False}
     assert "del *" in _asks(pc, "type_text", {"text": "del *"})
+    pc.run("press_keys", {"keys": "playpause"})  # goes to Windows, not into the terminal
 
 
 def test_delete_key_in_the_file_explorer_asks(pc):
