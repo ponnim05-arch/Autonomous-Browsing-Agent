@@ -42,8 +42,11 @@ _quick_wait = wait_exponential(multiplier=1, min=2, max=10)
 _busy_wait = wait_exponential(multiplier=1, min=2, max=20)
 
 
+_BUSY = (429, 502, 503, 504)
+
+
 def _is_busy(state: Any) -> bool:
-    return getattr(state.outcome.exception(), "status_code", None) == 429
+    return getattr(state.outcome.exception(), "status_code", None) in _BUSY
 
 
 def _wait(state: Any) -> float:
@@ -69,7 +72,7 @@ def _as_llm_error(exc: Exception, provider: str) -> LLMError:
             f"{name} refused the API key (error {status}). "
             f"Enter a working {name} key in Settings, under Model keys."
         )
-    if status == 429:
+    if status in _BUSY:
         name = _PROVIDER_NAMES.get(provider, provider)
         return LLMError(f"{name} is busy, or got too many requests from this key. Wait a few minutes and run the task again.")
     return LLMError(str(exc))
