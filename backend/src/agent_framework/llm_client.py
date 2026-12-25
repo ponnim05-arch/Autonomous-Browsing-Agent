@@ -38,6 +38,15 @@ def _transient(exc: BaseException) -> bool:
     return status is None or status in (408, 409, 429) or status >= 500
 
 
+_quick_wait = wait_exponential(multiplier=1, min=2, max=10)
+
+
+def _wait(state: Any) -> float:
+    """Providers count requests per minute, so a full minute's quota needs a longer pause."""
+    busy = getattr(state.outcome.exception(), "status_code", None) == 429
+    return 25 if busy else _quick_wait(state)
+
+
 _PROVIDER_NAMES = {"nvidia": "NVIDIA", "deepseek": "NVIDIA", "gemini": "Google",
                    "openai": "OpenAI", "anthropic": "Anthropic"}
 
@@ -51,6 +60,9 @@ def _as_llm_error(exc: Exception, provider: str) -> LLMError:
             f"{name} refused the API key (error {status}). "
             f"Enter a working {name} key in Settings, under Model keys."
         )
+    if status == 429:
+        name = _PROVIDER_NAMES.get(provider, provider)
+        return LLMError(f"{name} got too many requests from this key in a short time. Wait a minute and run the task again.")
     return LLMError(str(exc))
 
 
@@ -212,7 +224,7 @@ class LLMClient:
 
     @retry(
         stop=stop_after_attempt(3),
-        wait=wait_exponential(multiplier=1, min=2, max=10),
+        wait=_wait,
         retry=retry_if_exception(_transient),
         reraise=True,
     )
@@ -258,7 +270,7 @@ class LLMClient:
 
     @retry(
         stop=stop_after_attempt(3),
-        wait=wait_exponential(multiplier=1, min=2, max=10),
+        wait=_wait,
         retry=retry_if_exception(_transient),
         reraise=True,
     )
@@ -301,7 +313,7 @@ class LLMClient:
 
     @retry(
         stop=stop_after_attempt(3),
-        wait=wait_exponential(multiplier=1, min=2, max=10),
+        wait=_wait,
         retry=retry_if_exception(_transient),
         reraise=True,
     )
@@ -350,7 +362,7 @@ class LLMClient:
 
     @retry(
         stop=stop_after_attempt(3),
-        wait=wait_exponential(multiplier=1, min=2, max=10),
+        wait=_wait,
         retry=retry_if_exception(_transient),
         reraise=True,
     )
@@ -376,7 +388,7 @@ class LLMClient:
 
     @retry(
         stop=stop_after_attempt(3),
-        wait=wait_exponential(multiplier=1, min=2, max=10),
+        wait=_wait,
         retry=retry_if_exception(_transient),
         reraise=True,
     )

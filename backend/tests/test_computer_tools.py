@@ -122,6 +122,14 @@ def test_finds_the_users_own_folders_first_and_the_newest_first(pc):
     assert result.index("new.pdf") < result.index("old.pdf")
 
 
+@pytest.mark.parametrize("args", [{"name": "*.pdf"}, {"name": ".pdf"}, {"kind": "pdfs"}, {"name": "report", "kind": "any"}, {"name": "rep*.pdf"}])
+def test_finds_files_however_they_are_described(pc, args):
+    (pc.home / "Downloads/report.pdf").write_text("x")
+    (pc.home / "Downloads/other.txt").write_text("x")
+    result = pc.run("find_files", args)
+    assert "report.pdf" in result and "other.txt" not in result
+
+
 def test_nothing_found_is_said_plainly(pc):
     assert "No files" in pc.run("find_files", {"name": "zzz"})
 

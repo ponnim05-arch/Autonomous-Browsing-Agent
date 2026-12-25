@@ -137,3 +137,33 @@ async def test_a_refused_key_is_explained(server, status, method):
     server.status = status
     with pytest.raises(LLMError, match=rf"NVIDIA refused the API key \(error {status}\).*Settings"):
         await getattr(_client(), method)("hi")
+
+
+@pytest.mark.asyncio
+async def test_a_busy_provider_is_given_time_and_then_explained(server, monkeypatch):
+    """NVIDIA counts requests per minute, so trying again after 2 seconds is no use."""
+    waits = []
+
+    async def sleep(seconds):
+        waits.append(seconds)
+
+    for method in (LLMClient._call_nvidia, LLMClient._call_nvidia_model):
+        monkeypatch.setattr(method.retry, "sleep", sleep)
+    server.status = 429
+    with pytest.raises(LLMError, match="too many requests.*Wait a minute"):
+        await _client().complete("hi")
+    assert len(server.bodies) == 3 and sum(waits) >= 40
+
+
+@pytest.mark.asyncio
+async def test_other_errors_are_still_retried_quickly(server, monkeypatch):
+    waits = []
+
+    async def sleep(seconds):
+        waits.append(seconds)
+
+    monkeypatch.setattr(LLMClient._call_nvidia.retry, "sleep", sleep)
+    server.status = 500
+    with pytest.raises(LLMError):
+        await _client().complete("hi")
+    assert sum(waits) <= 10

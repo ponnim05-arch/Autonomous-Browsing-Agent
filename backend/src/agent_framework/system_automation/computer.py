@@ -27,14 +27,14 @@ open: path - open a file, a folder, a web link (https://...) or an app link (spo
 find_files: name, kind, folder, newest - look for files. Every argument is optional; kind is image, video, audio, document, spreadsheet, pdf, archive or code; newest: yes puts the latest first
 list_folder: path
 read_file: path - the text of a text or Word file
-write_file: path, text, append - make a text or Word (.docx) file with this text. append: yes adds to the end instead
+write_file: path, append, text - make a text or Word (.docx) file with this text. append: yes adds to the end instead
 make_folder: path
 copy: path, to, kind
 move: path, to, kind - also renames. path may hold * ("Downloads\\*.zip"); path a folder with kind: images takes every image in it
 delete: path, kind - to the Recycle Bin
 read_window: window - what the open window shows, with numbers to click. window (part of a title) switches to another window
 click: number - click that numbered thing. double: yes for a double click
-type_text: text, number - type into the window, or first click number
+type_text: number, text - type into the window. number is optional and is clicked first
 press_keys: keys, times - such as enter, ctrl+s, alt+f4, tab, playpause, nexttrack, volumeup
 close_window: window
 set_volume: percent
@@ -268,18 +268,25 @@ class Computer:
 
     def _find_files(self, args: dict[str, str]) -> str:
         engine = FileSearchEngine(self.permissions)
+        name = str(args.get("name") or "").strip("\"' ")
+        kind, extension = args.get("kind"), None
+        if ending := re.fullmatch(r"\*?(\.\w+)", name):  # "*.pdf"
+            name, extension = "", [ending[1]]
+        name = name.replace("*", " ").strip()
+        if normalize_category_request(kind) is None:
+            kind = None
         folder = args.get("folder")
         places = [[self._exists(self._path(args, "folder"))]] if folder else [
             [f for f in dict.fromkeys(self.folders.values()) if f.is_dir()], list(self.permissions.roots)]
         for roots in places:
             found: list[dict] = []
             for root in roots:
-                found += engine.search(str(args.get("name") or ""), category=args.get("kind"),
+                found += engine.search(name, category=kind, extensions=extension,
                                        folder_scope=str(root), limit=100_000)["results"]
             if found:
                 break
         else:
-            return "No files were found."
+            return "No files were found. Try fewer arguments: only kind, or only one word of the name."
         if _yes(args.get("newest")):
             found.sort(key=lambda f: -f["modified_time"])
         else:

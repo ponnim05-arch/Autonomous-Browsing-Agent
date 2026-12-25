@@ -133,6 +133,28 @@ async def test_the_user_can_stop_it():
     assert result.status == "cancelled" and result.steps == []
 
 
+@pytest.mark.asyncio
+async def test_what_worked_is_never_done_twice():
+    """The real model asked four times to shut down the computer."""
+    pc = PC(power="?Shut down?")
+    again = "PART: 1\nTOOL: power\naction: shutdown"
+    result = await _work(Model(again, again, "TOOL: finish\nmessage: Shutting down.", "DONE"), pc, Task("computer", ["shut down"]))
+    assert len(result.asked) == len(pc.ran) == 1
+    assert result.status == "success"
+
+
+@pytest.mark.asyncio
+async def test_the_same_button_may_be_pressed_again_when_the_window_changed():
+    class Pages(PC):
+        def run(self, tool, args, **_):
+            self.ran.append(tool)
+            return f'Clicked "Next".\nWindow: "Page {len(self.ran)}" (x.exe)'
+
+    pc, click = Pages(), "PART: 1\nTOOL: click\nnumber: 1"
+    await _work(Model(click, click, click, "TOOL: finish\nmessage: ok", "DONE"), pc)
+    assert len(pc.ran) == 3
+
+
 def test_reads_windows_paths_and_long_texts_as_they_are():
     part, tool, args = parse_action(
         'PART: 2\nTOOL: write_file\npath: C:\\Users\\new\\"a".txt\ntext:\n<<<\nHe said "hi": ok\n\nEND: {x}\n>>>')
@@ -156,6 +178,9 @@ def test_small_differences_in_form_do_not_matter(answer):
     ("TOOL: finish\nmessage: Done.>>>\n<<<PART: 1\nTOOL: finish\nmessage: Done.", {"message": "Done."}),
     ("TOOL: open\npath: https://a.test/x?y=1", {"path": "https://a.test/x?y=1"}),
     ("TOOL: system_info", {}),
+    ("TOOL: type_text\ntext: hi sunny\nnumber: 3", {"text": "hi sunny", "number": "3"}),
+    ("TOOL: type_text\ntext: Documents\npress_keys: enter", {"text": "Documents"}),
+    ("TOOL: write_file\ntext: a\nb\npath: x.txt\nappend: yes", {"text": "a\nb", "path": "x.txt", "append": "yes"}),
 ])
 def test_the_forms_the_real_model_used_are_understood(answer, args):
     assert parse_action(answer)[2] == args

@@ -1,26 +1,12 @@
-"""
-system_automation — Local system add-on for the Unified Autonomous Computer Agent.
-==================================================================================
+"""Uses the computer itself: its files, apps, windows, settings and power.
 
-Adds approved-root file discovery, search, metadata, open/reveal operations and
-an environment router for local system tasks, plus a desktop application
-launcher (allowlist-based app launch + text input). Web tasks stay in the
-browser engine; OS tasks never touch it.
+understanding.py  reads the whole task and checks at the end that all of it is done
+computer_agent.py the loop: one action, look at the result, next action
+computer.py       the tools, and the questions the user must answer first
+windows.py        the part that needs Windows
 """
 
-from .app_launcher import launch_and_type
 from .permissions import SystemPermissions, get_permissions
 from .system_router import SystemAutomationRouter, get_system_router
-from .task_classifier import AppIntent, FilesystemIntent, detect_app_intent, detect_filesystem_intent
 
-__all__ = [
-    "SystemPermissions",
-    "get_permissions",
-    "SystemAutomationRouter",
-    "get_system_router",
-    "FilesystemIntent",
-    "detect_filesystem_intent",
-    "AppIntent",
-    "detect_app_intent",
-    "launch_and_type",
-]
+__all__ = ["SystemPermissions", "get_permissions", "SystemAutomationRouter", "get_system_router"]

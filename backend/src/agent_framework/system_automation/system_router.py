@@ -63,19 +63,6 @@ class SystemAutomationRouter:
                 "description": "Open File Explorer with the approved file selected.",
                 "parameters": {"path": "str: approved absolute path"},
             },
-            {
-                "name": "launch_app",
-                "description": "Launch a Windows desktop application from the allowlist registry (notepad, calc, paint, cmd, ...) — never a web page.",
-                "parameters": {"alias": "str: application alias (e.g. 'notepad', 'calculator', 'paint')"},
-            },
-            {
-                "name": "launch_and_type",
-                "description": "Launch a Windows desktop application and type text into its window.",
-                "parameters": {
-                    "alias": "str: application alias (e.g. 'notepad')",
-                    "text": "str: text to type after the app window is focused",
-                },
-            },
         ]
 
     # ── Status / drives / permissions ──────────────────────────────────────
@@ -159,21 +146,6 @@ class SystemAutomationRouter:
     def reveal_file(self, args: dict[str, Any]) -> dict[str, Any]:
         return self.file_ops.reveal_file(args.get("path", ""))
 
-    # ── Desktop app tools ─────────────────────────────────────────────────
-
-    def launch_app_tool(self, args: dict[str, Any]) -> dict[str, Any]:
-        """Launch a desktop application (lazy-imported to keep tests import-light)."""
-        from .app_launcher import launch_app
-
-        return launch_app(str(args.get("alias") or ""))
-
-    def launch_and_type_tool(self, args: dict[str, Any]) -> dict[str, Any]:
-        """Launch a desktop application and type text into its window."""
-        from .app_launcher import launch_and_type
-
-        text = args.get("text")
-        return launch_and_type(str(args.get("alias") or ""), None if text in (None, "") else str(text))
-
     # ── Dispatch ───────────────────────────────────────────────────────────
 
     def execute_tool(self, tool: str, args: dict[str, Any]) -> dict[str, Any]:
@@ -183,8 +155,6 @@ class SystemAutomationRouter:
             "open_local_file": self.open_file,
             "open_local_folder": self.open_folder,
             "reveal_file_in_explorer": self.reveal_file,
-            "launch_app": self.launch_app_tool,
-            "launch_and_type": self.launch_and_type_tool,
         }
         handler = handlers.get(tool)
         if handler is None:

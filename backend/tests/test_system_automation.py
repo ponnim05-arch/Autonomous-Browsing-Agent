@@ -2,7 +2,6 @@
 Tests for the system_automation filesystem add-on:
 - approved-root path validation (traversal / symlink / protected dirs)
 - file search (exact, partial, category, extension)
-- task classifier intent detection
 - tool registry dispatch (security rejections)
 """
 
@@ -14,10 +13,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 from agent_framework.system_automation import (
-    FilesystemIntent,
     SystemAutomationRouter,
     SystemPermissions,
-    detect_filesystem_intent,
 )
 from agent_framework.system_automation.file_classifier import normalize_category_request
 
@@ -118,32 +115,20 @@ class TestToolRegistry:
         assert not res["success"]
 
 
-class TestClassifier:
-    def test_movies_task(self):
-        intent = detect_filesystem_intent("Find all movies on my laptop")
-        assert intent.matched
-        assert intent.category == "video"
-        assert intent.action == "search"
+def test_category_alias():
+    assert normalize_category_request("movies") == "video"
+    assert normalize_category_request("pdfs") == "pdf"
+    assert normalize_category_request("bogus") is None
 
-    def test_downloads_open_task(self):
-        intent = detect_filesystem_intent("open my downloads")
-        assert intent.matched
-        assert intent.folder_scope is not None and "Downloads" in intent.folder_scope
 
-    def test_web_task_not_matched(self):
-        intent = detect_filesystem_intent("Search Google for movies to watch")
-        assert not intent.matched
+class TestFullSystemPermissions:
+    def test_default_roots_cover_user_profile(self, tmp_path):
+        perms = SystemPermissions(store_path=tmp_path / "perm.json")
+        paths = [str(r) for r in perms.roots]
+        assert str(Path.home()) in paths
 
-    def test_generic_browser_task_not_matched(self):
-        intent = detect_filesystem_intent("Open ChatGPT and ask about quantum computing")
-        assert not intent.matched
-
-    def test_local_file_open_task(self):
-        intent = detect_filesystem_intent("open the calculator.py file on my computer")
-        assert intent.matched
-        assert intent.action in ("open", "search")
-
-    def test_category_alias(self):
-        assert normalize_category_request("movies") == "video"
-        assert normalize_category_request("pdfs") == "pdf"
-        assert normalize_category_request("bogus") is None
+    def test_protected_dirs_still_rejected_with_drive_roots(self, tmp_path):
+        perms = SystemPermissions(store_path=tmp_path / "perm.json")
+        assert not perms.is_path_approved(r"C:\Windows\System32\drivers\etc\hosts")
+        assert not perms.is_path_approved(r"C:\Program Files\Foo\bar.txt")
+        assert perms.is_path_approved(str(Path.home() / "Documents" / "anything.txt"))

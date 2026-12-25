@@ -37,6 +37,9 @@ Parts:
 Log of what was done, with the result of each action:
 {log}
 
+What the assistant tells the user at the end: "{message}"
+This text finishes a part that asks to be told something (an answer, a summary) when it agrees with the log. It proves nothing else.
+
 Is every part done? Opening an app does not prove that anything was done in it. If the user refused an action, the part it belongs to is not done.
 Answer with one line only:
 DONE
@@ -80,9 +83,9 @@ async def understand(goal: str, llm: Any, is_app: Callable[[str], bool] = lambda
     return Task("browser", [goal], goal)
 
 
-async def unfinished(task: Task, log: str, llm: Any) -> str | None:
+async def unfinished(task: Task, log: str, llm: Any, message: str = "") -> str | None:
     """What is still missing according to the log, or None when every part is done."""
-    prompt = _CHECK.format(goal=task.goal or ", ".join(task.parts), log=log,
+    prompt = _CHECK.format(goal=task.goal or ", ".join(task.parts), log=log, message=message,
                            parts="\n".join(f"{i}. {part}" for i, part in enumerate(task.parts, 1)))
     for _ in range(2):
         answer, _tokens = await llm.complete_fast(prompt)
