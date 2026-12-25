@@ -40,12 +40,18 @@ Log of what was done, with the result of each action:
 What the assistant tells the user at the end: "{message}"
 This text finishes a part that asks to be told something (an answer, a summary) when it agrees with the log. It proves nothing else.
 
-First compare the results with what was asked: the right file, name, text and number. Work out a sum yourself. A result that does not fit the task is not done.
-Is every part done? "Opened ..." is reported by Windows and proves that this file, folder or link was opened. Opening an app does not prove that anything was done in it. A file in the Recycle Bin counts as deleted, and a planned shutdown or restart counts as done. If the user refused an action, the part it belongs to is not done.
-Answer with one line only:
-DONE
-or
-MISSING: the part that is not done - why"""
+Rules:
+- The result must be the right one: the right file, name, text and number. Work out sums yourself.
+- How it was reached does not matter: typing instead of clicking, or writing a file directly, is fine.
+- "Opened ..." is reported by Windows and proves that this file, folder or link was opened.
+- Opening an app does not prove that anything was done in it.
+- A file in the Recycle Bin counts as deleted, and a planned shutdown or restart counts as done.
+- If the user refused an action, the part it belongs to is not done.
+
+First write one short line for each part: what the right result is, what the log shows, and whether they agree.
+Then the last line, exactly one of these:
+VERDICT: DONE
+VERDICT: MISSING: the part that is not done - why"""
 
 # "open notepad" and nothing more. A rule may only take a task it explains completely.
 _ONLY_OPEN = re.compile(
@@ -91,8 +97,9 @@ async def unfinished(task: Task, log: str, llm: Any, message: str = "") -> str |
     for _ in range(2):
         answer, _tokens = await llm.complete_fast(prompt)
         answer = answer.replace("**", "").strip()
-        if missing := re.search(r"MISSING:\s*(.+)", answer):
+        verdict = answer.rpartition("VERDICT:")[2].strip()
+        if missing := re.match(r"MISSING:?\s*(.+)", verdict):
             return missing[1].strip()
-        if re.match(r"DONE\b", answer, re.IGNORECASE):
+        if re.match(r"DONE\b", verdict, re.IGNORECASE):
             return None
     return "The result could not be checked."

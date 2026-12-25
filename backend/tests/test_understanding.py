@@ -84,7 +84,14 @@ async def test_the_final_check_names_what_is_missing():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("answer", ["DONE", "**DONE**", "Done."])
+async def test_the_verdict_counts_not_the_thinking_before_it():
+    """One word was not enough: without writing it out, the model let 45 x 12 = 1740 pass."""
+    model = Model("1. opened: DONE\n2. 45 x 12 is 540, the log shows 1740\nVERDICT: MISSING: part 2 - 1740 is wrong")
+    assert await unfinished(Task("computer", ["open", "multiply"]), "", model) == "part 2 - 1740 is wrong"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answer", ["DONE", "**DONE**", "Done.", "1. locked, the log shows it. Nothing is MISSING: yes\n**VERDICT:** DONE"])
 async def test_the_final_check_accepts_a_finished_task(answer):
     assert await unfinished(Task("computer", ["lock the laptop"]), "locked", Model(answer)) is None
 
